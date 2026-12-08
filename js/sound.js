@@ -6,7 +6,7 @@ const Sound = (() => {
   // Low power (phones, Low graphics): fewer voices at once, no reverb or distortion, distant sounds skipped.
   let lowPower = false, active = 0;
   const diag = { interruptions: 0, rebuilds: 0, stalls: 0, musicGaps: 0, last: '', lastClock: -1 };
-  let driveCurve = null, ctx = null, master, comp, analyser, musicBus, sfxBus, reverbIn, noiseBuf, tokens = 30, timer = null, nextTime = 0, step = 0;
+  let driveCurve = null, ctx = null, master, comp, limiter, duckGain, duckLevel = 0, booms = 0, analyser, musicBus, sfxBus, reverbIn, noiseBuf, tokens = 30, timer = null, nextTime = 0, step = 0;
   const prefs = { music: true, sfx: true };
   try { Object.assign(prefs, JSON.parse(localStorage.getItem('sound') || '{}')); } catch (e) { /* storage blocked */ }
   const state = { intensity: 0.3, listener: { x: 0, z: 0, yaw: Math.PI } };
@@ -24,13 +24,18 @@ const Sound = (() => {
       if (wanted && c.state !== 'running') { diag.interruptions++; diag.last = `paused by device (${c.state})`; }
       ensureRunning();
     };
+    // Effects get their own compressor, so a wall of explosions squashes the effects and not the music.
+    // Music runs beside it through a gentle duck, and both meet in a final limiter that only catches peaks.
     comp = ctx.createDynamicsCompressor(); // keeps a crowded battle from clipping
     comp.threshold.value = -14; comp.ratio.value = 6; comp.attack.value = 0.004; comp.release.value = 0.2;
     master = ctx.createGain(); master.gain.value = 0.85;
+    limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -3; limiter.knee.value = 2; limiter.ratio.value = 12; limiter.attack.value = 0.003; limiter.release.value = 0.15;
     analyser = ctx.createAnalyser(); analyser.fftSize = 1024;
-    master.connect(comp); comp.connect(analyser); comp.connect(ctx.destination);
-    musicBus = ctx.createGain(); musicBus.gain.value = prefs.music ? MUSIC_LEVEL : 0; musicBus.connect(master);
-    sfxBus = ctx.createGain(); sfxBus.gain.value = prefs.sfx ? 1 : 0; sfxBus.connect(master);
+    master.connect(limiter); limiter.connect(analyser); limiter.connect(ctx.destination);
+    duckGain = ctx.createGain(); duckGain.gain.value = 1; duckGain.connect(master); duckLevel = 0;
+    musicBus = ctx.createGain(); musicBus.gain.value = prefs.music ? MUSIC_LEVEL : 0; musicBus.connect(duckGain);
+    sfxBus = ctx.createGain(); sfxBus.gain.value = prefs.sfx ? 1 : 0; sfxBus.connect(comp); comp.connect(master);
 
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const nd = noiseBuf.getChannelData(0);
@@ -73,7 +78,7 @@ const Sound = (() => {
   function rebuild() {
     const hadMusic = !!timer;
     stopMusic();
-    try { comp.disconnect(); master.disconnect(); } catch (e) { /* already detached */ }
+    try { comp.disconnect(); master.disconnect(); limiter.disconnect(); duckGain.disconnect(); } catch (e) { /* already detached */ }
     build(ctx);
     recoveries++; diag.rebuilds++; diag.last = 'mix rebuilt';
     ensureRunning();
@@ -95,7 +100,7 @@ const Sound = (() => {
     g.gain.value = vol;
     let node = g;
     if (lowPower) { drive = false; wet = 0; }
-    if (drive) { const sh = ctx.createWaveShaper(); sh.curve = driveCurve; sh.oversample = '2x'; g.connect(sh); node = sh; }
+    if (drive) { const sh = ctx.createWaveShaper(); sh.curve = driveCurve; sh.oversample = 'none'; g.connect(sh); node = sh; }
     if (ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = pan; node.connect(p); node = p; }
     node.connect(sfxBus);
     if (wet) { const w = ctx.createGain(); w.gain.value = wet; node.connect(w); w.connect(reverbIn); }
@@ -228,6 +233,12 @@ const Sound = (() => {
     'died':           { vol: 0.8, wet: 0.2, play: (d, t) => { tone(d, 'sawtooth', 380, 48, t, 0.9, 0.5, 0.02); noise(d, t, 0.9, 'lowpass', 1400, 100, 0.6, 0.8, 0.03); tone(d, 'sine', 70, 28, t, 0.8, 0.9, 0.02); } },
     'switch':         { vol: 0.33, play: (d, t) => { tone(d, 'sine', 520, 1040, t, 0.1, 0.8, 0.01); tone(d, 'sine', 780, 1560, t + 0.07, 0.14, 0.5, 0.01); } },
     'bounty':         { vol: 0.55, play: (d, t) => { tone(d, 'triangle', 1318, 1318, t, 0.1, 0.6, 0.008); tone(d, 'triangle', 1760, 1760, t + 0.08, 0.3, 0.6, 0.008); } },
+    // Mission sounds: a shimmer when fire stops at the shield dome, the Juggernaut's horn, the fortress cannon, lava sizzle.
+    'shield-hit':     { vol: 0.22, wet: 0.3, play: (d, t) => { tone(d, 'sine', 1400, 700, t, 0.22, 0.5, 0.004); tone(d, 'triangle', 2100, 1500, t, 0.16, 0.25, 0.004); noise(d, t, 0.12, 'bandpass', 3000, 1800, 0.25, 2); } },
+    'boss':           { vol: 1, wet: 0.6, drive: true, play: (d, t) => { for (const f of [55, 58.3, 82.4]) tone(d, 'sawtooth', f, f * 0.94, t, 2.4, 0.4, 0.3); boom(d, t + 0.1, 1.6, 50, 0.6); } },
+    'cannon':         { vol: 0.9, wet: 0.5, drive: true, play: (d, t) => { boom(d, t, 1.4, 60, 1); tone(d, 'sine', 90, 35, t, 0.5, 0.8, 0.004); } },
+    'shell-whistle':  { vol: 0.35, wet: 0.3, play: (d, t) => { tone(d, 'sine', 1800, 500, t, 2.6, 0.35, 0.4); } },
+    'sizzle':         { vol: 0.2, play: (d, t) => { noise(d, t, 0.35, 'highpass', 3500, 2500, 0.6, 0.7, 0.02); } },
     'rally':          { vol: 1, wet: 0.5, play: (d, t) => { for (const f of [110, 165, 220]) tone(d, 'sawtooth', f, f * 0.98, t, 1.6, 0.3, 0.25); } },
     'overtime':       { vol: 0.45, play: (d, t) => { for (let i = 0; i < 4; i++) tone(d, 'square', i % 2 ? 660 : 880, i % 2 ? 660 : 880, t + i * 0.18, 0.16, 0.35, 0.01); } },
     'click':          { vol: 0.2, play: (d, t) => tone(d, 'sine', 900, 700, t, 0.06, 0.6, 0.006) },
@@ -247,20 +258,26 @@ const Sound = (() => {
     if (!ctx || !prefs.sfx || ctx.state !== 'running') return;
     const def = DEFS[name], sp = spatial(x, z);
     if (!def || sp.vol < (lowPower ? 0.06 : 0.015)) return;
-    if (active >= (lowPower ? 12 : 36)) return; // cap voices so the audio never falls behind
-    const cost = name.startsWith('boom') || name.startsWith('hit') ? 2 : 1;
+    // Cap voices so the audio thread never falls behind: an overloaded one stutters the music too.
+    // Near the cap, only sounds close to you still play.
+    const cap = lowPower ? 12 : 24;
+    if (active >= cap || (active >= cap * 0.6 && sp.vol < 0.25 && !o.mine)) return;
+    const big = name.startsWith('boom') || (name.startsWith('hit') && name !== 'hit-laser');
+    if (big && booms >= (lowPower ? 3 : 6) && !name.startsWith('nuke')) return; // explosions are the costly ones
+    const cost = big ? 2 : 1;
     if (tokens < cost) return; // a crowded battle can only voice so many sounds at once
     tokens -= cost;
-    active++;
-    const len = name.startsWith('nuke') ? 6 : name.startsWith('boom') || (name.startsWith('hit') && name !== 'hit-laser') ? 2.5 : 0.7;
-    setTimeout(() => { active--; }, len * 1000);
+    active++; if (big) booms++;
+    const len = name.startsWith('nuke') ? 6 : big ? 2.5 : 0.7;
+    setTimeout(() => { active--; if (big) booms--; }, len * 1000);
     const d = out(def.vol * sp.vol * (o.mine ? 1.25 : 1), sp.pan, def.wet || 0, !!def.drive);
     try { def.play(d, ctx.currentTime + (o.delay || 0), o); } catch (e) { /* one bad sound must never stop the game */ }
   }
 
   // ---------- music ----------
   // A minor, 150 beats a minute. Four bars: Am, F, G, Em. Layers join as the battle gets more intense.
-  const STEP = 60 / 150 / 4;
+  // Each mission has its own key and tempo: Frontline A minor 150, Magma Rift G minor 160, Kessel E minor 138.
+  let STEP = 60 / 150 / 4, SHIFT = 0;
   const ROOTS = [45, 41, 43, 40];
   const CHORDS = [[57, 60, 64], [53, 57, 60], [55, 59, 62], [52, 55, 59]];
   const LEAD = [[[0, 81], [3, 84], [6, 88], [10, 86]], [[0, 84], [3, 81], [6, 86], [10, 84]], [[0, 83], [3, 86], [6, 91], [10, 88]], [[0, 83], [2, 81], [4, 79], [8, 76], [12, 80]]];
@@ -284,7 +301,7 @@ const Sound = (() => {
 
   function playStep(s, t) {
     const bar = s >> 4, i = s & 15, k = state.intensity;
-    const root = ROOTS[bar], chord = CHORDS[bar];
+    const root = ROOTS[bar] + SHIFT, chord = CHORDS[bar].map((m) => m + SHIFT);
     if (i % 4 === 0) kick(t);
     else if (i === 10 && bar % 2 && k > 0.5) kick(t);
     if (i === 4 || i === 12) snare(t, 0.7 + k * 0.4);
@@ -302,7 +319,7 @@ const Sound = (() => {
       note('square', arp[i % 6] + 12, t, STEP * 0.9, 0.09, 3200, arpDelay);
     }
     if (k > 0.6 && (i === 0 || i === 10)) for (const m of chord) note('sawtooth', m + 12, t, STEP * 3, 0.1, 2600); // brass stab
-    if (k > 0.75) for (const [at, m] of LEAD[bar]) if (at === i) { note('sawtooth', m, t, STEP * 2.6, 0.09, 3400, arpDelay); note('square', m, t, STEP * 2.6, 0.04, 3000, arpDelay); }
+    if (k > 0.75) for (const [at, m0] of LEAD[bar]) if (at === i) { const m = m0 + SHIFT; note('sawtooth', m, t, STEP * 2.6, 0.09, 3400, arpDelay); note('square', m, t, STEP * 2.6, 0.04, 3000, arpDelay); }
   }
   function schedule() {
     if (!ctx || ctx.state !== 'running') { nextTime = ctx ? ctx.currentTime + 0.1 : 0; return; }
@@ -311,8 +328,8 @@ const Sound = (() => {
       const missed = Math.ceil((ctx.currentTime - nextTime) / STEP);
       step = (step + missed) % 64; nextTime += missed * STEP; diag.musicGaps++;
     }
-    // Queue 0.6 s ahead, so a slow frame or a busy moment never leaves a hole in the music.
-    while (nextTime < ctx.currentTime + 0.6) { playStep(step, nextTime); nextTime += STEP; step = (step + 1) % 64; }
+    // Queue a full second ahead, so a slow frame or a busy moment never leaves a hole in the music.
+    while (nextTime < ctx.currentTime + 1.0) { playStep(step, nextTime); nextTime += STEP; step = (step + 1) % 64; }
   }
   function startMusic() {
     if (!ctx || timer) return;
@@ -330,6 +347,7 @@ const Sound = (() => {
   return {
     init,
     get ready() { return !!ctx && ctx.state === 'running'; },
+    get musicOn() { return !!timer; },
     prefs,
     startMusic, stopMusic,
     pause() { wanted = false; stopMusic(); if (ctx) ctx.suspend(); },
@@ -340,6 +358,13 @@ const Sound = (() => {
     setIntensity(v) { state.intensity += (clamp(v, 0, 1) - state.intensity) * 0.05; },
     tick(dt) {
       tokens = Math.min(lowPower ? 16 : 30, tokens + dt * (lowPower ? 70 : 140));
+      if (timer) schedule(); // the timer can run late in a busy battle; topping up every frame as well keeps the beat steady
+      // Ducking: big hits dip the music briefly. One smooth level, eased every frame, never a pile of jumps.
+      if (ctx && duckGain) {
+        const was = duckLevel;
+        duckLevel = Math.max(0, duckLevel - dt * 0.9);
+        if (Math.abs(was - duckLevel) > 0.002 || duckLevel === 0 && duckGain.gain.value < 0.999) duckGain.gain.setTargetAtTime(1 - duckLevel, ctx.currentTime, 0.04);
+      }
       checkTimer -= dt;
       if (checkTimer > 0 || !ctx) return;
       checkTimer = 1.5;
@@ -367,26 +392,27 @@ const Sound = (() => {
     },
     debug: { ctx: () => ctx, master: () => master },
     // Big hits briefly push the music down so they can be heard.
-    duck(amount) {
-      if (!ctx || !prefs.music) return;
-      const now = ctx.currentTime;
-      musicBus.gain.cancelScheduledValues(now);
-      musicBus.gain.setTargetAtTime(MUSIC_LEVEL * (1 - amount), now, 0.01);
-      musicBus.gain.setTargetAtTime(MUSIC_LEVEL, now + 0.15, 0.3);
+    // Scaled by how close the blast is; distant ones barely touch the music, and only a nuke dips it past half.
+    duck(amount, x, z) {
+      if (!ctx || !duckGain || !prefs.music) return;
+      const near = x === undefined ? 1 : spatial(x, z).vol;
+      const want = Math.min(amount >= 0.85 ? 0.75 : 0.45, amount * near);
+      if (want > duckLevel + 0.02) { duckLevel = want; duckGain.gain.setTargetAtTime(1 - duckLevel, ctx.currentTime, 0.02); }
     },
     play,
+    setTheme({ bpm = 150, shift = 0 } = {}) { STEP = 60 / bpm / 4; SHIFT = shift; },
     ui(name) { play(name); },
     jingle(won) { play(won ? 'victory' : 'defeat'); },
     // Render one sound offline and describe it, so a recipe can be checked without listening.
     async render(name, seconds = 3, opts = { team: 0 }) {
       const def = DEFS[name];
       if (!def) return null;
-      const saved = { ctx, master, comp, analyser, musicBus, sfxBus, reverbIn, noiseBuf, driveCurve };
+      const saved = { ctx, master, comp, limiter, duckGain, analyser, musicBus, sfxBus, reverbIn, noiseBuf, driveCurve };
       const off = new OfflineAudioContext(2, Math.ceil(44100 * seconds), 44100);
       build(off);
       def.play(out(def.vol, 0, def.wet || 0, !!def.drive), 0.05, opts);
       const buf = await off.startRendering();
-      ({ ctx, master, comp, analyser, musicBus, sfxBus, reverbIn, noiseBuf, driveCurve } = saved);
+      ({ ctx, master, comp, limiter, duckGain, analyser, musicBus, sfxBus, reverbIn, noiseBuf, driveCurve } = saved);
       if (opts.fast) { // just check every sample is a real number
         let bad = 0, pk = 0;
         for (let c2 = 0; c2 < buf.numberOfChannels; c2++) { const d = buf.getChannelData(c2); for (let i = 0; i < d.length; i++) { if (!isFinite(d[i])) bad++; else if (Math.abs(d[i]) > pk) pk = Math.abs(d[i]); } }

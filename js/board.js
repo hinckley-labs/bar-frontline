@@ -1,10 +1,15 @@
 // Leaderboard. When the page can reach the artifact's shared database, everyone sees one top list and each
 // player keeps a single entry: their best run. Otherwise (signed out, view-only, or opened outside claude.ai)
 // it shows this device's own best runs. Callsigns are player-typed text: always shown with textContent.
+// Each mission has its own board: Frontline keeps the original "scores" collection, the others get "scores-<mission>".
 const Board = (() => {
   const LOCAL_KEY = 'frontlineScores';
   const MAX_CALLSIGN = 16;
-  let db = null, uid = null, canWrite = null, rows = [], status = 'local';
+  const MISSIONS = ['frontline', 'rift', 'kessel'];
+  const collectionOf = (m) => (m === 'frontline' ? 'scores' : 'scores-' + m);
+  const missionOf = (m) => (MISSIONS.includes(m) ? m : 'frontline');
+  let db = null, uid = null, canWrite = null, status = 'local';
+  const rows = { frontline: [], rift: [], kessel: [] }, answered = new Set();
   const listeners = new Set();
 
   const emit = () => { for (const fn of listeners) fn(); };
@@ -21,7 +26,7 @@ const Board = (() => {
     return {
       id, callsign: cleanCallsign(d.callsign), score: Math.max(0, Math.round(d.score)),
       difficulty: ['easy', 'medium', 'hard'].includes(d.difficulty) ? d.difficulty : 'medium',
-      result: d.result === 'win' ? 'win' : 'loss', time: Number(d.time) || 0, kills: Number(d.kills) || 0,
+      result: d.result === 'win' ? 'win' : 'loss', time: Number(d.time) || 0, kills: Number(d.kills) || 0, mission: missionOf(d.mission),
     };
   }
 
@@ -36,16 +41,18 @@ const Board = (() => {
     emit();
     // If the store does not answer within 10 s, say so; a later answer still fills the board.
     const timer = setTimeout(() => { if (status === 'loading') { status = 'slow'; emit(); } }, 10000);
-    db.collection('scores').orderBy('score', 'desc').limit(50).onSnapshot((snap) => {
-      rows = snap.docs.map((d) => tidy(d.id, d.data())).filter(Boolean);
-      if (!snap.metadata.fromCache) { clearTimeout(timer); status = 'shared'; }
-      emit();
-    }, () => { clearTimeout(timer); status = rows.length ? 'shared' : 'error'; emit(); });
+    for (const m of MISSIONS) {
+      db.collection(collectionOf(m)).orderBy('score', 'desc').limit(50).onSnapshot((snap) => {
+        rows[m] = snap.docs.map((d) => tidy(d.id, { ...d.data(), mission: m })).filter(Boolean);
+        if (!snap.metadata.fromCache) { answered.add(m); if (answered.size === 1) clearTimeout(timer); status = 'shared'; }
+        emit();
+      }, () => { if (m === 'frontline') { clearTimeout(timer); status = rows.frontline.length ? 'shared' : 'error'; emit(); } });
+    }
   }
 
   // Record a finished battle. Resolves how it went, so the end screen can say so.
   async function submit(entry) {
-    const e = { ...entry, callsign: cleanCallsign(entry.callsign) };
+    const e = { ...entry, callsign: cleanCallsign(entry.callsign), mission: missionOf(entry.mission) };
     const local = readLocal();
     local.push({ ...e, at: Date.now() });
     local.sort((a, b) => b.score - a.score);
@@ -54,8 +61,8 @@ const Board = (() => {
     if (!db || !uid) return { shared: false, reason: 'offline' };
     if (canWrite === false) return { shared: false, reason: 'readonly' };
     let ref;
-    try { ref = db.doc('scores/' + uid); } catch (err) { return { shared: false, reason: 'error' }; }
-    const prev = rows.find((r) => r.id === uid);
+    try { ref = db.doc(collectionOf(e.mission) + '/' + uid); } catch (err) { return { shared: false, reason: 'error' }; }
+    const prev = rows[e.mission].find((r) => r.id === uid);
     if (prev && prev.score >= e.score) {
       if (prev.callsign !== e.callsign) { try { await ref.update({ callsign: e.callsign }); } catch (err) { /* keep the old name */ } }
       return { shared: true, improved: false, best: prev.score };
@@ -80,9 +87,10 @@ const Board = (() => {
     get status() { return status; },
     get shared() { return status === 'shared' || status === 'loading' || status === 'slow'; },
     get me() { return uid; },
-    // Top entries, optionally for one difficulty. Shared when available, otherwise this device's.
-    top(difficulty, n = 10) {
-      const list = this.shared ? rows : readLocal().map((r, i) => ({ id: 'local' + i, ...tidy('local' + i, r) })).filter((r) => r.score >= 0);
+    // Top entries for a mission, optionally for one difficulty. Shared when available, otherwise this device's.
+    top(mission, difficulty, n = 10) {
+      const m = missionOf(mission);
+      const list = this.shared ? rows[m] : readLocal().map((r, i) => tidy('local' + i, r)).filter((r) => r && r.mission === m);
       return list.filter((r) => !difficulty || r.difficulty === difficulty).slice(0, n);
     },
     lastCallsign() { try { return localStorage.getItem('callsign') || ''; } catch (e) { return ''; } },

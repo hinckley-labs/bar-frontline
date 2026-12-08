@@ -5,13 +5,14 @@ const Sim = require('../js/sim.js');
 function brain(w, style, t) {
   const p = w.player, input = { mx: 0, my: 0, fire: false, dash: false };
   if (style === 'idle' || !p.alive) return input;
-  let target = w.nearest(0, p, 34);
+  let target = w.nearest(0, p, 34, (e) => !w.blocked(0, p, e));
   if (!target) {
     let best = Infinity;
     for (const b of w.buildings) {
       const d = (b.x - p.x) ** 2 + (b.z - p.z) ** 2;
       const goal = b.kind === 'factory' || (b.kind === 'mex' && b.z < -200);
       if (b.team === 1 && b.hp > 0 && goal && d < best) { best = d; target = b; }
+      if (b.team === 1 && b.hp > 0 && b.kind === 'shield') { target = b; break; } // the shield generator comes first
     }
   }
   if (!target) return input;
@@ -38,13 +39,17 @@ function brain(w, style, t) {
   return input;
 }
 
+if (require.main !== module) { module.exports = { brain }; return; }
 const SEEDS = Number(process.env.SEEDS || 6);
-for (const cap of [40]) for (const difficulty of ['easy', 'medium', 'hard']) {
-  for (const style of ['idle', 'casual', 'good']) {
+const MISSIONS = (process.env.MISSION || Sim.MISSION_ORDER.join(',')).split(',');
+const DIFFS = (process.env.DIFF || 'easy,medium,hard').split(',');
+const STYLES = (process.env.STYLE || 'idle,casual,good').split(',');
+for (const mission of MISSIONS) for (const cap of [40]) for (const difficulty of DIFFS) {
+  for (const style of STYLES) {
     let built = 0, reclaim = 0, rallies = 0;
     const rows = [];
     for (let seed = 1; seed <= SEEDS; seed++) {
-      const w = Sim.create({ cap, difficulty, seed: seed * 7919 });
+      const w = Sim.create({ cap, difficulty, mission, seed: seed * 7919 });
       const dt = 1 / 30;
       while (!w.over && w.time < 1200) {
         w.step(dt, brain(w, style, w.time));
@@ -52,8 +57,8 @@ for (const cap of [40]) for (const difficulty of ['easy', 'medium', 'hard']) {
         reclaim += (w.teams[0].reclaimed + w.teams[1].reclaimed) * dt;
         w.events.length = 0;
       }
-      rows.push(`${w.over || 'draw'} ${(w.time / 60).toFixed(1)}m d${w.deaths}`);
+      rows.push(`${w.over || 'draw'} ${(w.time / 60).toFixed(1)}m d${w.deaths} ${w.medals().map((m) => (m ? '*' : '.')).join('')}`);
     }
-    console.log(`cap ${cap} ${difficulty.padEnd(6)} ${style.padEnd(6)}`, rows.join(' | '), `// per match: mex built ${(built / SEEDS).toFixed(0)}, reclaimed ${(reclaim / SEEDS).toFixed(0)}, commanders ${(rallies / SEEDS).toFixed(1)}`);
+    console.log(`${mission.padEnd(9)} ${difficulty.padEnd(6)} ${style.padEnd(6)}`, rows.join(' | '), `// per match: mex built ${(built / SEEDS).toFixed(0)}, reclaimed ${(reclaim / SEEDS).toFixed(0)}, commanders ${(rallies / SEEDS).toFixed(1)}`);
   }
 }

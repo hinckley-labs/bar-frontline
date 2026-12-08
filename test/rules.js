@@ -120,3 +120,122 @@ for (const ff of [false, true]) {
   assert.strictEqual(ally.hp < ally.max, ff, ff ? 'friendly fire on, but the ally was not hit' : 'friendly fire off, but the ally was hit');
 }
 console.log('friendly fire ok');
+
+// ---------- Missions ----------
+function emptyOn(mission) {
+  const w = Sim.create({ seed: 3, mission });
+  const me = w.player.unit;
+  me.x = 0; me.z = 200;
+  w.units = [me];
+  w.buildings = w.buildings.filter((b) => b.kind !== 'turret' && b.kind !== 'bunker');
+  w.buildings.forEach((b) => { if (b.kind === 'factory') b.job = { type: 'artillery', done: -1e9 }; });
+  return { w, me };
+}
+// Every mission runs a minute of battle with nothing going wrong.
+for (const m of Sim.MISSION_ORDER) {
+  const w = Sim.create({ seed: 5, mission: m, difficulty: 'hard' });
+  run(w, 60);
+  assert.strictEqual(w.mission, m);
+  assert.ok(w.units.every((u) => isFinite(u.x) && isFinite(u.z) && isFinite(u.hp)), `bad numbers on ${m}`);
+  assert.ok(w.units.some((u) => u.team === 1) && w.units.some((u) => u.team === 0), `an army vanished on ${m}`);
+}
+// Lava burns a unit standing in it, but not one on a bridge.
+{ const { w } = emptyOn('rift'); const R = Sim.MISSIONS.rift.river;
+  const hot = soldier(0, 'tank', 18, Sim.riverZ(R, 18), 9100), safe = soldier(0, 'tank', -36, Sim.riverZ(R, -36), 9101);
+  hot.lane = 18; safe.lane = -36;
+  w.units.push(hot, safe);
+  run(w, 0.5);
+  assert.ok(hot.hp < hot.max, 'lava did not burn'); assert.strictEqual(safe.hp, safe.max, 'the bridge burned'); }
+// Ground units cross the river at the crossings, not through the lava.
+{ const { w } = emptyOn('rift'); const R = Sim.MISSIONS.rift.river;
+  const walker = soldier(0, 'bot', 18, 40, 9102); walker.lane = 18;
+  w.units.push(walker);
+  let burnt = 0;
+  for (let i = 0; i < 30 * 25 && walker.z > -30; i++) { w.step(1 / 30, idle); if (Sim.inLava(R, walker.x, walker.z)) burnt++; }
+  assert.ok(walker.z < -15, `bot never crossed (z ${walker.z.toFixed(1)})`); assert.ok(burnt < 10, `bot walked through lava for ${burnt} frames`); }
+// A geothermal vent pays three times an ordinary extractor.
+{ const { w } = emptyOn('rift');
+  run(w, 0.1);
+  const base = w.teams[0].income;
+  const vent = w.spots.find((p) => p.rich === 3);
+  vent.mex = { team: 0, hp: 100, progress: 1, kind: 'mex' }; w.buildings.push(vent.mex);
+  run(w, 0.1);
+  assert.ok(Math.abs(w.teams[0].income - base - 3 * Sim.ECONOMY.perMex) < 0.01, `vent income ${w.teams[0].income - base}`); }
+console.log('magma rift ok');
+
+// The shield dome stops fire from outside it, but not from a unit that has walked inside.
+{ const { w } = emptyOn('kessel');
+  const gen = w.buildings.find((b) => b.kind === 'shield'), wallsBefore = gen.hp;
+  const shot = (x, z) => ({ team: 0, owner: 1, x, z, ox: x, oz: z, vx: 0, vz: -60, dmg: 50, splash: 0, kind: 'bot', y0: 1, y: 1, life: 2, range: 60 });
+  w.shots.push(shot(gen.x, gen.z + 60));
+  run(w, 1.5);
+  assert.strictEqual(gen.hp, wallsBefore, 'shot from outside went through the dome');
+  w.shots.push(shot(gen.x, gen.z + 20));
+  run(w, 1);
+  assert.ok(gen.hp < wallsBefore, 'shot from inside the dome was blocked'); }
+// Hover tanks sit on frozen lakes; tanks are pushed off them. Red walls stop blue units but let red ones through.
+{ const { w } = emptyOn('kessel');
+  const lake = Sim.MISSIONS.kessel.obstacles.find((o) => o.kind === 'ice');
+  const hov = soldier(0, 'hover', lake.x, lake.z, 9110), tank = soldier(0, 'tank', lake.x + 1, lake.z, 9111);
+  hov.hover = true; hov.vx = hov.vz = 0; tank.vx = tank.vz = 0;
+  w.units.push(hov, tank);
+  w.step(1 / 30, idle);
+  assert.ok(Math.hypot(tank.x - lake.x, tank.z - lake.z) >= lake.r, 'tank stayed on the ice');
+  const wall = w.buildings.find((b) => b.kind === 'wall');
+  const blue = soldier(0, 'bot', wall.x, wall.z, 9112), red = soldier(1, 'bot', wall.x, wall.z, 9113);
+  w.units.push(blue, red);
+  w.step(1 / 30, idle);
+  assert.ok(Math.hypot(blue.x - wall.x, blue.z - wall.z) >= wall.r, 'blue walked through a red wall');
+  assert.ok(Math.hypot(red.x - wall.x, red.z - wall.z) < wall.r, 'red was blocked by its own wall'); }
+// The cannon shells the blue army, and a Juggernaut arrives on schedule, one at a time.
+{ const { w } = emptyOn('kessel');
+  const target = soldier(0, 'tank', 0, 0, 9120); w.units.push(target);
+  w.buildings.find((b) => b.kind === 'cannon').cool = 0.05;
+  let strikes = 0;
+  for (let i = 0; i < 30 * 4; i++) { w.step(1 / 30, idle); for (const e of w.events) if (e.type === 'strike') strikes++; w.events.length = 0; }
+  assert.ok(strikes >= 1, 'the cannon never fired');
+  w.time = Sim.MISSIONS.kessel.boss.first;
+  run(w, 0.2); run(w, 0.2);
+  assert.strictEqual(w.units.filter((u) => u.type === 'juggernaut').length, 1, 'no single Juggernaut'); }
+// Stars: a win inside par earns the first two.
+{ const { w } = emptyOn('frontline'); w.over = 'win'; w.time = 100;
+  assert.deepStrictEqual(w.medals(), [true, true, false]); }
+console.log('fortress kessel and stars ok');
+// Each kill the player makes charges the blue nuke by 1%; red's nuke is untouched.
+{ const { w, me } = empty(); me.x = 50; me.z = 150;
+  const before = w.teams[0].nuke, redBefore = w.teams[1].nuke;
+  const foe = soldier(1, 'bot', 50, 140, 9130); w.units.push(foe);
+  w.shots.push({ team: 0, owner: me.id, x: foe.x, z: foe.z, ox: foe.x, oz: foe.z, vx: 0, vz: 0, dmg: 9999, splash: 0, kind: 'bot', y0: 1, y: 1, life: 1, range: 20, mine: true });
+  run(w, 0.1);
+  assert.ok(Math.abs(w.teams[0].nuke - before - 0.01) < 1e-9, `nuke went ${before} -> ${w.teams[0].nuke}`);
+  assert.strictEqual(w.teams[1].nuke, redBefore); }
+// Tanks from both sides cross the same bridge without jamming.
+{ const { w } = emptyOn('rift'); const R = Sim.MISSIONS.rift.river;
+  const tanks = [];
+  for (let i = 0; i < 6; i++) { const r = soldier(1, 'tank', 30 + (i % 3) * 6, -24 - Math.floor(i / 3) * 7, 9150 + i); r.lane = 36; r.vx = r.vz = 0; tanks.push(r); }
+  w.units.push(...tanks);
+  for (let i = 0; i < 30 * 40; i++) w.step(1 / 30, idle);
+  const crossed = tanks.filter((t) => t.z > R.band + 2).length;
+  assert.ok(crossed >= 6, `only ${crossed} of 6 tanks crossed (z ${tanks.map((t) => t.z.toFixed(0))})`); }
+console.log('nuke per kill and bridge traffic ok');
+// Piloting the commander: its gun sits far to the side, but a shot aimed straight at a small bot still hits it.
+for (const [dx, dist] of [[0, 14], [0, 26], [8, 22], [-10, 18]]) {
+  const { w, me } = empty(); me.x = 0; me.z = 150;
+  Object.assign(me, { type: 'commander', r: Sim.TYPES.commander.r, hp: 1300, max: 1300, cool: 0 });
+  const dz = -Math.sqrt(dist * dist - dx * dx), foe = soldier(1, 'bot', dx, 150 + dz, 9200); foe.cool = 1e9; w.units.push(foe);
+  const heading = Math.atan2(dx, dz);
+  w.step(1 / 30, { mx: 0, my: 0, fire: true, heading, aimDist: dist });
+  run(w, 1.2, { mx: 0, my: 0, heading, aimDist: dist });
+  assert.ok(foe.hp <= 0, `commander missed a bot ${dist} away at x ${dx}`);
+}
+console.log('commander aim ok');
+// A column of your own bots marching past does not carry the unit you drive along with it.
+{ const { w, me } = empty(); me.x = 0; me.z = 100;
+  const crowd = [];
+  for (let i = 0; i < 14; i++) { const b = soldier(0, 'bot', (i % 4) * 1.2 - 2, 106 + Math.floor(i / 4) * 2.2, 9300 + i); b.lane = 0; b.heading = Math.PI; crowd.push(b); }
+  w.units.push(...crowd);
+  run(w, 6); // you stand still while they march up the field through you
+  assert.ok(Math.abs(me.z - 100) < 1, `the crowd shoved you ${(me.z - 100).toFixed(1)} along the field`);
+  run(w, 2, { mx: 1, my: 0 });
+  assert.ok(me.x > 10, `you only got ${me.x.toFixed(1)} sideways`); }
+console.log('crowd does not carry the player ok');

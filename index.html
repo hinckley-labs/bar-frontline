@@ -132,7 +132,14 @@
   /* ---------- touch layout: compact panels, one thumb cluster, menu behind a pause button ----------
      Thumb cluster, measured from the bottom-right corner: FIRE in the corner, DODGE above it, SWITCH up-left,
      D-GUN and NUKE to the left. Sized so nothing overlaps, and the top of DODGE (192px) clears the map in landscape. */
-  #ecoMini, #pauseBtn { display: none; }
+  #ecoMini { display: none; }
+  /* Menu button beside the minimap: pauses, and the pause menu has Quit to main menu. */
+  #pauseBtn { position: absolute; top: calc(8px + var(--sat)); right: calc(80px + var(--sar)); height: 34px; padding: 0 12px; background: var(--panel);
+    border: 1px solid var(--line); color: var(--ink); font: 800 12px/1 var(--display); letter-spacing: .1em; cursor: pointer; }
+  #pauseBtn:hover { border-color: var(--ink); }
+  body.menu #pauseBtn { display: none !important; }
+  .pShort, body.touch .pLong { display: none; } body.touch .pShort { display: inline; }
+  #quit.armed { background: #c8402f; border-color: #ff8a78; color: #fff; }
   body.touch #stats { width: 156px; padding: 6px 8px 6px 10px; font-size: 11px; }
   body.touch #unit { font-size: 13px; }
   body.touch #enemy, body.touch #ours { display: none; }
@@ -197,6 +204,29 @@
   .modes input:checked + span { border-color: var(--gold); background: rgba(255,201,74,.16); color: var(--gold); }
   .modes input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
   #modeText { min-height: 2.6em; margin: 4px 0 10px; color: var(--dim); font-size: 13px; }
+  /* Mission picker: three cards, the chosen one outlined in gold. */
+  .missions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 8px; border: 0; padding: 0; }
+  .mission { position: relative; cursor: pointer; display: flex; }
+  .mission input { position: absolute; opacity: 0; }
+  .mcard { display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 9px 9px 10px; border: 2px solid var(--line); background: #111a1f; border-top-width: 4px; }
+  .mission.meadow .mcard { border-top-color: #7aa65a; } .mission.volcanic .mcard { border-top-color: #ff6a20; } .mission.snow .mcard { border-top-color: #cfe6f5; }
+  .mission input:checked + .mcard { border-color: var(--gold); background: rgba(255,201,74,.1); }
+  .mission input:focus-visible + .mcard { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .mtop { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
+  .mtop b { font: 800 15px/1.05 var(--display); letter-spacing: .04em; text-transform: uppercase; }
+  .mstars { white-space: nowrap; font-size: 13px; letter-spacing: 1px; }
+  .mstars i, .medal i { font-style: normal; color: #3a4a53; }
+  .mstars i.on, .medal.on i { color: var(--gold); }
+  .mrate { font: 700 10px/1 var(--display); letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+  .mbrief { font-size: 12px; line-height: 1.3; color: var(--dim); }
+  #objective { margin: 0 0 12px; font-size: 13px; color: var(--ink); }
+  #objective::before { content: 'Objective: '; color: var(--gold); font: 700 12px var(--display); letter-spacing: .1em; text-transform: uppercase; }
+  @media (max-width: 520px) { .missions { grid-template-columns: 1fr; } .mbrief { display: none; } }
+  .medals { display: grid; gap: 4px; }
+  .medal { display: flex; gap: 8px; align-items: center; color: var(--dim); font-size: 14px; }
+  .medal.on { color: var(--ink); }
+  .medal i { font-size: 18px; }
+  .medal b { font: 800 10px/1 var(--display); letter-spacing: .14em; text-transform: uppercase; color: #12181b; background: var(--gold); padding: 3px 5px; }
   .toggles { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--dim); margin-bottom: 14px; }
   .toggles label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
   .toggles select { background: var(--panel-solid); color: var(--ink); border: 1px solid var(--line); font: 500 13px var(--body); padding: 2px 4px; }
@@ -273,7 +303,7 @@
   </div>
   <canvas id="map" class="hud" width="60" height="180" aria-label="Battle map"></canvas>
   <button id="ecoMini" type="button" aria-label="Show metal details"><span class="lbl">METAL</span><span class="b" id="miniBlue"></span><span class="r" id="miniRed"></span></button>
-  <button id="pauseBtn" type="button" aria-label="Pause">II</button>
+  <button id="pauseBtn" type="button" aria-label="Pause or quit to the main menu" title="Pause or quit (Esc)"><span class="pLong">II&nbsp; MENU</span><span class="pShort">II</span></button>
   <div id="feed" class="hud" aria-live="polite"></div>
   <div id="toast" class="hud"></div>
   <div id="announce" class="hud"></div>
@@ -302,8 +332,11 @@
       <div>
         <div class="eyebrow">Unofficial Beyond All Reason tribute</div>
         <h1 class="title">Frontline <span>Unit</span></h1>
-        <p class="lede">Drop into one ordinary robot in a war far bigger than you. Hold the metal, kill their medics, launch the nuke, and grind the red army back to its factories.</p>
+        <p class="lede">Drop into one ordinary robot in a war far bigger than you. Three missions: hold the metal, cross the lava, break the fortress.</p>
         <div class="box">
+          <h2>Mission</h2>
+          <fieldset class="missions" id="missions" aria-label="Mission"></fieldset>
+          <p id="objective"></p>
           <h2>Difficulty</h2>
           <fieldset class="modes" aria-label="Difficulty">
             <label><input type="radio" name="mode" value="easy"><span>Easy</span></label>
@@ -331,12 +364,13 @@
           <dl class="how">
             <dt>Metal</dt><dd>More extractors mean more income and a bigger army.</dd>
             <dt>Medics</dt><dd>Green cross. They heal their side; killing one pays a bounty.</dd>
-            <dt>Nukes</dt><dd>Each base has a silo. Run from the red ring; destroy their silo to stop it.</dd>
+            <dt>Nukes</dt><dd>Each base has a silo. Every kill you make charges yours 1% faster. Run from the red ring; destroy their silo to stop it.</dd>
             <dt>Commander</dt><dd>Joins when a base is in trouble. Tab into yours and fire its D-Gun.</dd>
+            <dt>Stars</dt><dd>Each mission has three: win, win fast, and a challenge. Hover the stars to see them.</dd>
           </dl>
         </div>
         <div class="box">
-          <h2>Leaderboard</h2>
+          <h2 id="startBoardTitle">Leaderboard</h2>
           <div class="boardWrap"><table class="board" id="startBoard"></table></div>
           <div class="boardNote" id="startBoardNote"></div>
         </div>
@@ -348,7 +382,7 @@
     <div class="card"><h1>Paused</h1><p id="pauseText">The battle is on hold.</p>
       <div class="row"><button id="resume" class="cta" type="button" style="width:auto;padding:14px 40px">Resume</button></div>
       <div class="row"><button id="pSound" class="quiet" type="button">Sound: on</button><button id="pView" class="quiet" type="button">View: top</button></div>
-      <div class="row"><button id="quit" class="quiet" type="button">Leave battle</button></div>
+      <div class="row"><button id="quit" class="quiet" type="button">Quit to main menu</button></div>
       <p class="fine" id="audioDiag"></p>
     </div>
   </div>
@@ -362,10 +396,12 @@
           <p id="endText"></p>
           <div class="row" style="justify-content:flex-start;margin:0 0 14px">
             <button id="again" class="cta" type="button" style="width:auto;padding:14px 32px">Play again</button>
-            <button id="change" class="quiet" type="button">Change difficulty</button>
+            <button id="change" class="quiet" type="button">Change mission</button>
           </div>
           <div class="box">
-            <h2>Score</h2>
+            <h2>Stars</h2>
+            <div class="medals" id="medals"></div>
+            <h2 style="margin-top:14px">Score</h2>
             <div class="total" id="scoreTotal">0</div>
             <div class="parts" id="scoreParts"></div>
             <div class="statgrid" id="statGrid"></div>
@@ -380,7 +416,7 @@
           </div>
         </div>
         <div class="box">
-          <h2>Leaderboard</h2>
+          <h2 id="endBoardTitle">Leaderboard</h2>
           <div class="chips" role="group" aria-label="Filter by difficulty">
             <button class="chip" type="button" data-diff="" aria-pressed="true">All</button>
             <button class="chip" type="button" data-diff="easy" aria-pressed="false">Easy</button>

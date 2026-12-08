@@ -21,15 +21,29 @@
   root.prepend(renderer.domElement);
 
   const scene = new THREE.Scene();
-  const HAZE = lin(0xaebfca);
+  // Each mission has its own look: sky, haze, light, ground and mountains.
+  const THEMES = {
+    meadow: { haze: 0xaebfca, zenith: 0x3d77bb, mid: 0x8fb4d4, hemiSky: 0xdbe8f5, hemiGround: 0x6d5f4a, sun: 0xffe6c0, sunPower: 2.6, exposure: 1.1,
+      ground: [0x5f6e44, 0x7d7c55, 0x7a6a4e, 0x77716a, 0x757a7c, 0x434a38], peaks: [0x46503f, 0x6b6f6e, 0x9aa3a8, 0xe6ecef], clouds: 0xfff4e6, fogFar: 430,
+      grain: ['rgba(40,50,25,.22)', 'rgba(255,250,220,.18)'] },
+    volcanic: { haze: 0x8c6e62, zenith: 0x3a2a30, mid: 0x9a6250, hemiSky: 0xe0a07a, hemiGround: 0x5a2416, sun: 0xffb27a, sunPower: 2.3, exposure: 1.1,
+      ground: [0x3a3431, 0x4c4440, 0x5a3426, 0x56504a, 0x66625e, 0x231e1c], peaks: [0x2a2422, 0x3e3532, 0x5a4a44, 0x7a3a24], clouds: 0x6a5048, fogFar: 380,
+      grain: ['rgba(20,16,14,.3)', 'rgba(255,140,80,.12)'] },
+    snow: { haze: 0xc6d2dc, zenith: 0x5f84ab, mid: 0xb2c5d6, hemiSky: 0xe8f1f8, hemiGround: 0x8e9aa4, sun: 0xfff3e2, sunPower: 2.1, exposure: 0.92,
+      ground: [0xdde5ea, 0xc6d1d8, 0xa9b5bd, 0xb7bfc3, 0x8d959a, 0xcfd8de], peaks: [0x55606a, 0x7c8792, 0xc9d3db, 0xf4f8fb], clouds: 0xffffff, fogFar: 430,
+      grain: ['rgba(120,140,160,.18)', 'rgba(255,255,255,.25)'] },
+  };
+  let look = THEMES.meadow;
+  const HAZE = new THREE.Color();
   scene.background = HAZE;
   scene.fog = new THREE.Fog(HAZE, 120, 430);
   const camera = new THREE.PerspectiveCamera(55, 1, 0.5, 1000);
   const SUN_DIR = new THREE.Vector3(0.62, 0.5, 0.32).normalize();
   const TAU = Math.PI * 2, clamp01 = (v) => Math.max(0, Math.min(1, v));
 
-  // Lighting: a low warm sun with soft shadows, blue sky fill, and reflections taken from the sky itself.
-  scene.add(new THREE.HemisphereLight(lin(0xdbe8f5), lin(0x6d5f4a), 0.55));
+  // Lighting: a low warm sun with soft shadows, sky fill, and reflections taken from the sky itself.
+  const hemi = new THREE.HemisphereLight(lin(0xdbe8f5), lin(0x6d5f4a), 0.55);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight(lin(0xffe6c0), 2.6);
   sun.castShadow = !phone;
   sun.shadow.mapSize.set(2048, 2048);
@@ -41,7 +55,7 @@
   // ---------- Sky ----------
   function skyDome() {
     const g = new THREE.SphereGeometry(800, 32, 20), p = g.attributes.position, col = [];
-    const zenith = lin(0x3d77bb), mid = lin(0x8fb4d4), c = new THREE.Color();
+    const zenith = lin(look.zenith), mid = lin(look.mid), c = new THREE.Color();
     for (let i = 0; i < p.count; i++) {
       const h = p.getY(i) / 800;
       if (h <= 0) c.copy(HAZE);
@@ -65,7 +79,7 @@
     return t;
   }
   const skyGroup = new THREE.Group(); // follows the camera so the sky never gets closer
-  skyGroup.add(skyDome());
+  let dome = null;
   const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture('rgba(255,250,235,1)', 'rgba(255,225,170,.55)'),
     blending: THREE.AdditiveBlending, fog: false, depthWrite: false, transparent: true }));
   sunGlow.scale.setScalar(420);
@@ -74,6 +88,7 @@
   scene.add(skyGroup);
 
   const clouds = [];
+  let cloudMat;
   {
     const c = document.createElement('canvas');
     c.width = 256; c.height = 128;
@@ -87,9 +102,9 @@
     }
     const tex = new THREE.CanvasTexture(c);
     tex.encoding = THREE.sRGBEncoding;
-    const mat = new THREE.MeshBasicMaterial({ map: tex, color: lin(0xfff4e6).multiplyScalar(1.3), transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide });
+    cloudMat = new THREE.MeshBasicMaterial({ map: tex, color: lin(0xfff4e6).multiplyScalar(1.3), transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide });
     for (let i = 0; i < 12; i++) {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(260, 130), mat);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(260, 130), cloudMat);
       m.rotation.x = -Math.PI / 2;
       m.rotation.z = Math.random() * TAU;
       m.position.set((Math.random() - 0.5) * 1000, 260 + Math.random() * 90, (Math.random() - 0.5) * 1100);
@@ -100,19 +115,19 @@
   }
 
   // Reflections for the metal parts come from a copy of the sky with a bright sun in it.
-  {
+  function reflections() {
     const envScene = new THREE.Scene();
     envScene.add(skyDome());
     const ball = new THREE.Mesh(new THREE.SphereGeometry(70, 12, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(9, 8, 6.5) }));
     ball.position.copy(SUN_DIR).multiplyScalar(600);
     envScene.add(ball);
     const pm = new THREE.PMREMGenerator(renderer);
+    if (scene.environment) scene.environment.dispose();
     scene.environment = pm.fromScene(envScene, 0.03).texture;
     pm.dispose();
   }
 
   // ---------- Ground ----------
-  const BOUNDS = Sim.BOUNDS;
   const hash = (x, z) => { const v = Math.sin(x * 127.1 + z * 311.7) * 43758.5453; return v - Math.floor(v); };
   function vnoise(x, z) {
     const xi = Math.floor(x), zi = Math.floor(z), xf = x - xi, zf = z - zi, u = xf * xf * (3 - 2 * xf), v = zf * zf * (3 - 2 * zf);
@@ -130,8 +145,8 @@
       img.data[i * 4] = v; img.data[i * 4 + 1] = v; img.data[i * 4 + 2] = v * 0.97; img.data[i * 4 + 3] = 255;
     }
     g.putImageData(img, 0, 0);
-    for (let i = 0; i < 900; i++) { // grass blades and pebbles
-      g.fillStyle = Math.random() < 0.5 ? 'rgba(40,50,25,.22)' : 'rgba(255,250,220,.18)';
+    for (let i = 0; i < 900; i++) { // grass blades, pebbles, cinders or snow crust
+      g.fillStyle = Math.random() < 0.5 ? look.grain[0] : look.grain[1];
       g.fillRect(Math.random() * 256, Math.random() * 256, 1 + Math.random() * 2, 1 + Math.random() * 3);
     }
     const t = new THREE.CanvasTexture(c);
@@ -141,37 +156,47 @@
     t.anisotropy = renderer.capabilities.getMaxAnisotropy();
     return t;
   }
-  {
-    const geo = new THREE.PlaneGeometry(600, 800, 150, 200);
-    geo.rotateX(-Math.PI / 2);
-    const gp = geo.attributes.position, col = [], c = new THREE.Color(), o = new THREE.Color();
+  const groundGeo = new THREE.PlaneGeometry(600, 800, 150, 200);
+  groundGeo.rotateX(-Math.PI / 2);
+  const groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 });
+  const ground = new THREE.Mesh(groundGeo, groundMat);
+  ground.receiveShadow = true;
+  scene.add(ground);
+  function paintGround(M) {
+    const [base, light, dirt, road, padC, outside] = look.ground, B = M.bounds;
+    const gp = groundGeo.attributes.position, col = [], c = new THREE.Color(), o = new THREE.Color();
     for (let i = 0; i < gp.count; i++) {
       const x = gp.getX(i), z = gp.getZ(i);
       const n = fbm(x * 0.018, z * 0.018), n2 = fbm(x * 0.07 + 40, z * 0.07 - 20);
-      c.setHex(0x5f6e44).lerp(o.setHex(0x7d7c55), clamp01((n - 0.35) * 2.2));
-      c.lerp(o.setHex(0x7a6a4e), clamp01((n2 - 0.55) * 4) * 0.8);
-      const road = Math.abs(x - Math.sin(z * 0.025) * 6); // a worn track down the middle
-      c.lerp(o.setHex(0x77716a), clamp01(1 - (road - 3) / 4) * (0.7 + 0.3 * n2));
-      const pad = clamp01((Math.abs(z) - 166) / 10) * clamp01(1 - (Math.abs(x) - 58) / 10); // concrete around each base
-      c.lerp(o.setHex(0x757a7c), pad * 0.85);
-      c.lerp(o.setHex(0x434a38), clamp01((Math.abs(x) - BOUNDS.x) / 40) * 0.6);
+      c.setHex(base).lerp(o.setHex(light), clamp01((n - 0.35) * 2.2));
+      c.lerp(o.setHex(dirt), clamp01((n2 - 0.55) * 4) * 0.8);
+      const track = Math.abs(x - Math.sin(z * 0.025) * 6); // a worn track down the middle
+      c.lerp(o.setHex(road), clamp01(1 - (track - 3) / 4) * (0.7 + 0.3 * n2));
+      const pad = clamp01((Math.abs(z) - 166) / 10) * clamp01(1 - (Math.abs(x) - B.x - 3) / 10); // concrete around each base
+      c.lerp(o.setHex(padC), pad * 0.85);
+      if (M.river) { // scorched rock along the lava
+        const d = Math.abs(z - Sim.riverZ(M.river, x));
+        c.lerp(o.setHex(0x1a1412), clamp01(1 - (d - M.river.band) / 6) * 0.9);
+      }
+      c.lerp(o.setHex(outside), clamp01((Math.abs(x) - B.x) / 40) * 0.6);
       c.convertSRGBToLinear();
       col.push(c.r, c.g, c.b);
     }
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    const ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: detailTexture(), vertexColors: true, roughness: 0.96, metalness: 0 }));
-    ground.receiveShadow = true;
-    scene.add(ground);
+    groundGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    if (groundMat.map) groundMat.map.dispose();
+    groundMat.map = detailTexture();
+    groundMat.needsUpdate = true;
   }
 
   // Distant mountains, hazy in the fog, to give the field some scale.
-  {
+  function mountains() {
     const pos = [], nor = [], col = [], c = new THREE.Color(), o2 = new THREE.Color();
     let seed = 7;
     const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
     const peaks = [];
     for (let z = -520; z <= 520; z += 55) for (const side of [-1, 1]) peaks.push([side * (200 + rnd() * 80), z + rnd() * 30]);
     for (let x = -320; x <= 320; x += 60) for (const side of [-1, 1]) peaks.push([x + rnd() * 30, side * (380 + rnd() * 70)]);
+    const [low, midC, high, cap] = look.peaks;
     for (const [x, z] of peaks) {
       const r = 60 + rnd() * 55, h = 55 + rnd() * 90;
       const g = new THREE.ConeGeometry(r, h, 7, 1).toNonIndexed();
@@ -180,27 +205,114 @@
       const p = g.attributes.position, nn = g.attributes.normal;
       for (let i = 0; i < p.count; i++) {
         const f = (p.getY(i) + 3) / h;
-        c.setHex(0x46503f).lerp(o2.setHex(0x6b6f6e), clamp01(f * 1.8)).lerp(o2.setHex(0x9aa3a8), clamp01(f * 2 - 0.8));
-        if (f > 0.78) c.lerp(o2.setHex(0xe6ecef), clamp01((f - 0.78) * 6));
+        c.setHex(low).lerp(o2.setHex(midC), clamp01(f * 1.8)).lerp(o2.setHex(high), clamp01(f * 2 - 0.8));
+        if (f > 0.78) c.lerp(o2.setHex(cap), clamp01((f - 0.78) * 6));
         c.convertSRGBToLinear();
         col.push(c.r, c.g, c.b);
         pos.push(p.getX(i), p.getY(i), p.getZ(i));
         nor.push(nn.getX(i), nn.getY(i), nn.getZ(i));
       }
     }
-    const range = new THREE.Mesh(Models.fromArrays(pos, nor, col), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, flatShading: true }));
-    scene.add(range);
+    return new THREE.Mesh(Models.fromArrays(pos, nor, col), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, flatShading: true }));
   }
-  for (const o of Sim.OBSTACLES) { const m = Models.terrain(o); m.position.x = o.x; m.position.z = o.z; scene.add(m); }
-  const walker = Models.walker();
-  walker.position.set(-40, 0, -260);
-  scene.add(walker);
+
+  // Everything that belongs to one mission's map lives in this group, so switching missions rebuilds it.
+  let scenery = null, sceneryFor = null, lavaGlow = null;
   const postGeo = new THREE.BoxGeometry(0.6, 2.4, 0.6);
   const postMats = [new THREE.MeshBasicMaterial({ color: lin(0x3aa0ff) }), new THREE.MeshBasicMaterial({ color: lin(0xff5a44) })];
-  for (let z = -BOUNDS.z; z <= BOUNDS.z; z += 14) for (const x of [-BOUNDS.x - 1, BOUNDS.x + 1]) {
-    const m = new THREE.Mesh(postGeo, postMats[z > 0 ? 0 : 1]);
-    m.position.set(x, 1.2, z);
-    scene.add(m);
+  const spotGeo = new THREE.CylinderGeometry(3.4, 3.4, 0.12, 6), oreGeo = new THREE.DodecahedronGeometry(0.55, 0);
+  const spotMat = new THREE.MeshStandardMaterial({ color: lin(0x2c3236), roughness: 0.9 }), oreMat = new THREE.MeshStandardMaterial({ color: lin(0xdfe8ee), roughness: 0.25, metalness: 1 });
+  const ventMat = new THREE.MeshStandardMaterial({ color: lin(0x3a1206), emissive: lin(0xff6a20), emissiveIntensity: 1.2, roughness: 0.6 });
+  function buildScenery(M) {
+    if (sceneryFor === M.id) return;
+    sceneryFor = M.id;
+    look = THEMES[M.theme];
+    Models.setTheme(M.theme);
+    HAZE.copy(lin(look.haze));
+    scene.fog.color.copy(HAZE);
+    scene.fog.far = look.fogFar;
+    hemi.color.copy(lin(look.hemiSky)); hemi.groundColor.copy(lin(look.hemiGround));
+    sun.color.copy(lin(look.sun)); sun.intensity = look.sunPower;
+    renderer.toneMappingExposure = look.exposure;
+    cloudMat.color.copy(lin(look.clouds)).multiplyScalar(1.3);
+    if (dome) { skyGroup.remove(dome); dome.geometry.dispose(); }
+    dome = skyDome();
+    skyGroup.add(dome);
+    reflections();
+    paintGround(M);
+    if (scenery) {
+      scene.remove(scenery);
+      scenery.traverse((o) => { if (o.geometry && o.userData.own) o.geometry.dispose(); });
+    }
+    scenery = new THREE.Group();
+    const range = mountains();
+    range.userData.own = true;
+    scenery.add(range);
+    for (const o of M.obstacles) { const m = Models.terrain(o); m.position.x = o.x; m.position.z = o.z; scenery.add(m); }
+    const walkerProp = Models.walker();
+    walkerProp.position.set(-40, 0, -260);
+    scenery.add(walkerProp);
+    const B = M.bounds;
+    for (let z = -B.z; z <= B.z; z += 14) for (const x of [-B.x - 1, B.x + 1]) {
+      const m = new THREE.Mesh(postGeo, postMats[z > 0 ? 0 : 1]);
+      m.position.set(x, 1.2, z);
+      scenery.add(m);
+    }
+    // Metal spots; geothermal vents glow.
+    for (const spot of M.spots) {
+      const pad = new THREE.Mesh(spotGeo, spot.rich > 1 ? ventMat : spotMat);
+      pad.position.set(spot.x, 0.06, spot.z);
+      if (spot.rich > 1) pad.scale.set(1.25, 1, 1.25);
+      scenery.add(pad);
+      for (const [dx, dz] of [[-1.4, 0.4], [1, 1.2], [0.5, -1.4], [-0.3, 1.7], [1.8, -0.3]]) {
+        const ore = new THREE.Mesh(oreGeo, oreMat);
+        ore.position.set(spot.x + dx, 0.35, spot.z + dz);
+        scenery.add(ore);
+      }
+    }
+    lavaGlow = null;
+    if (M.river) { // the lava river: a glowing strip on a dark crust, with bridges over it and a rocky ford
+      const R = M.river, pos = [], idx = [];
+      const crust = [], cidx = [];
+      const strip = (out, ix, w, y, x0, x1) => {
+        for (let x = x0; x <= x1 + 0.01; x += 2) {
+          const z = Sim.riverZ(R, x), n = out.length / 3;
+          out.push(x, y, z - w, x, y, z + w);
+          if (x > x0) ix.push(n - 2, n - 1, n, n - 1, n + 1, n);
+        }
+      };
+      const ford = R.crossings.find((c) => c.kind === 'ford');
+      const x0 = -B.x - 40, x1 = B.x + 40;
+      const spans = ford ? [[x0, ford.x - ford.hw], [ford.x + ford.hw, x1]] : [[x0, x1]];
+      for (const [a, b] of spans) { strip(pos, idx, R.band, 0.12, a, b); }
+      strip(crust, cidx, R.band + 2.5, 0.07, x0, x1);
+      const mk = (arr, ix, mat) => {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+        g.setIndex(ix); g.computeVertexNormals();
+        const m = new THREE.Mesh(g, mat); m.userData.own = true; m.receiveShadow = true;
+        return m;
+      };
+      scenery.add(mk(crust, cidx, new THREE.MeshStandardMaterial({ color: lin(0x1c1715), roughness: 1 })));
+      scenery.add(mk(pos, idx, Models.lavaMat));
+      lavaGlow = Models.lavaMat;
+      for (const c of R.crossings) {
+        const z = Sim.riverZ(R, c.x);
+        if (c.kind === 'bridge') {
+          const br = Models.bridge(R.band * 2 + 5, c.hw * 2);
+          br.position.set(c.x, 0, z);
+          scenery.add(br);
+        } else { // the ford: cooled stepping stones across a gap in the lava
+          for (let i = 0; i < 9; i++) {
+            const st = Models.terrain({ kind: 'rock', r: 0.9 + (i % 3) * 0.3, x: c.x + (i - 4) * c.hw * 0.22, z: z + ((i * 7) % 5 - 2) * 2 });
+            st.position.set(c.x + (i - 4) * c.hw * 0.22, -0.4, z + ((i * 7) % 5 - 2) * 2.2);
+            st.scale.y = 0.35;
+            scenery.add(st);
+          }
+        }
+      }
+    }
+    scene.add(scenery);
   }
 
   // ---------- Particles and shots, drawn in bulk ----------
@@ -335,36 +447,26 @@
   gun.visible = false;
   camera.add(gun);
   // First-person eye height per unit, and how steeply the sight line falls so shots meet ground targets in range.
-  const FP_EYE = { bot: 2.9, rocket: 3.5, tank: 4.4, gunship: 7.4, artillery: 4.4, commander: 9 };
+  const FP_EYE = { bot: 2.9, rocket: 3.5, tank: 4.4, gunship: 7.4, artillery: 4.4, commander: 9, strider: 3.6, flak: 3.7, hover: 3.3, juggernaut: 14 };
   const fpTan = (kind) => THREE.MathUtils.clamp((FP_EYE[kind] - 1.4) / (Sim.TYPES[kind].range * 0.8), 0.05, 0.36);
-  const GUN_WIDTH = { bot: 0.12, rocket: 0.2, tank: 0.24, gunship: 0.1, artillery: 0.2, commander: 0.32 };
+  const GUN_WIDTH = { bot: 0.12, rocket: 0.2, tank: 0.24, gunship: 0.1, artillery: 0.2, commander: 0.32, strider: 0.12, flak: 0.16, hover: 0.22 };
   // How far each unit's body kicks back, and how much it tips, when it fires.
-  const KICK = { bot: 0.4, rocket: 0.5, tank: 1.1, gunship: 0.6, artillery: 1.7, commander: 1.4, turret: 0.5 };
-  const TILT = { bot: 0.12, rocket: 0.1, tank: 0.05, gunship: 0.12, artillery: 0.09, commander: 0.05, turret: 0.05 };
+  const KICK = { bot: 0.4, rocket: 0.5, tank: 1.1, gunship: 0.6, artillery: 1.7, commander: 1.4, turret: 0.5, strider: 0.35, flak: 0.3, hover: 0.8, juggernaut: 1.2, bunker: 0.6, cannon: 2.5 };
+  const TILT = { bot: 0.12, rocket: 0.1, tank: 0.05, gunship: 0.12, artillery: 0.09, commander: 0.05, turret: 0.05, strider: 0.1, flak: 0.08, hover: 0.05, juggernaut: 0.04, bunker: 0.05, cannon: 0.08 };
   const UNIT_INFO = {
     bot: ['Bot', 'quick and fragile'], rocket: ['Rocket bot', 'long range, splash'], tank: ['Tank', 'tough, heavy shells'],
     gunship: ['Gunship', 'flies over everything'], artillery: ['Artillery', 'very long range, lands where you aim'],
     commander: ['Commander', 'one-shot cannon; G or right click fires the D-Gun'],
+    strider: ['Strider', 'climbs straight over rocks and ridges'], flak: ['Flak walker', 'shreds aircraft, weak against ground'],
+    hover: ['Hover tank', 'fast, skims across water and ice'], juggernaut: ['Juggernaut', 'the boss'],
   };
   const NAMES = { bot: 'Bot', rocket: 'Rocket bot', tank: 'Tank', gunship: 'Gunship', artillery: 'Artillery', commander: 'Commander', builder: 'Constructor',
-    reclaimer: 'Reclaimer', medic: 'Medic', factory: 'Factory', mex: 'Metal extractor', turret: 'Turret', nano: 'Construction turret', silo: 'Nuke silo' };
-  // Metal spots: where extractors can be built.
-  const spotGeo = new THREE.CylinderGeometry(3.4, 3.4, 0.12, 6), oreGeo = new THREE.DodecahedronGeometry(0.55, 0);
-  const spotMat = new THREE.MeshStandardMaterial({ color: lin(0x2c3236), roughness: 0.9 }), oreMat = new THREE.MeshStandardMaterial({ color: lin(0xdfe8ee), roughness: 0.25, metalness: 1 });
-  for (const spot of Sim.SPOTS) {
-    const pad = new THREE.Mesh(spotGeo, spotMat);
-    pad.position.set(spot.x, 0.06, spot.z);
-    scene.add(pad);
-    for (const [dx, dz] of [[-1.4, 0.4], [1, 1.2], [0.5, -1.4], [-0.3, 1.7], [1.8, -0.3]]) {
-      const ore = new THREE.Mesh(oreGeo, oreMat);
-      ore.position.set(spot.x + dx, 0.35, spot.z + dz);
-      scene.add(ore);
-    }
-  }
+    reclaimer: 'Reclaimer', medic: 'Medic', factory: 'Factory', mex: 'Metal extractor', turret: 'Turret', nano: 'Construction turret', silo: 'Nuke silo',
+    strider: 'Strider', flak: 'Flak walker', hover: 'Hover tank', juggernaut: 'Juggernaut', bunker: 'Bunker', wall: 'Wall', shield: 'Shield generator', cannon: 'Long-range cannon' };
   const beamMesh = bulk(80, new THREE.BoxGeometry(1, 1, 1));
   // Short health bars over units that were just hit.
   const barBackMesh = bulk(160, cube), barFillMesh = bulk(160, cube);
-  const BAR_Y = { bot: 3.3, rocket: 3.7, tank: 4.8, gunship: 8.4, artillery: 6.6, commander: 11, builder: 3.6, reclaimer: 3.8, medic: 5.2 };
+  const BAR_Y = { bot: 3.3, rocket: 3.7, tank: 4.8, gunship: 8.4, artillery: 6.6, commander: 11, builder: 3.6, reclaimer: 3.8, medic: 5.2, strider: 4, flak: 4.4, hover: 3.8, juggernaut: 16 };
   // Nuke warning rings (where it will land) and the aim ring for your own.
   const ringGeo = new THREE.RingGeometry(0.93, 1, 64);
   const nukeRings = [0, 1, 2].map(() => {
@@ -394,6 +496,32 @@
   const views = new Map(); // entity id -> {mesh, bar}
   const wreckViews = new Map();
   const recoil = new Map(); // unit or turret id -> kick, 1 right after firing
+  // The shield dome over the red fortress, warning rings for cannon shells, and falling snow or ash.
+  let domeFlash = 0;
+  const domeMat = new THREE.MeshBasicMaterial({ color: lin(0xff9a70), transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+  const domeWire = new THREE.MeshBasicMaterial({ color: lin(0xffc0a0), transparent: true, opacity: 0.08, wireframe: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  const domeGeo = new THREE.SphereGeometry(Sim.BUILDINGS.shield.dome, 48, 18, 0, TAU, 0, Math.PI / 2);
+  const shieldDome = new THREE.Group();
+  shieldDome.add(new THREE.Mesh(domeGeo, domeMat), new THREE.Mesh(domeGeo, domeWire));
+  shieldDome.visible = false;
+  scene.add(shieldDome);
+  const strikeRings = [0, 1, 2, 3].map(() => {
+    const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: lin(0xff7a30).multiplyScalar(1.5), transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    m.rotation.x = -Math.PI / 2; m.visible = false; scene.add(m);
+    return m;
+  });
+  const FLAKES = phone ? 500 : 1400;
+  const flakeGeo = new THREE.BufferGeometry();
+  flakeGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(FLAKES * 3), 3));
+  const flakeMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.35, transparent: true, opacity: 0.85, depthWrite: false });
+  const flakes = new THREE.Points(flakeGeo, flakeMat);
+  flakes.frustumCulled = false;
+  flakes.visible = false;
+  scene.add(flakes);
+  {
+    const a = flakeGeo.attributes.position.array;
+    for (let i = 0; i < a.length; i += 3) { a[i] = (Math.random() - 0.5) * 140; a[i + 1] = Math.random() * 50; a[i + 2] = (Math.random() - 0.5) * 140; }
+  }
   let scoreTimer = 0, artAim = 35, fpKick = 0, smolder = 0, world, running = false, shake = 0, hurt = 0, toastTime = 0, mapTimer = 0, aimDist = 30;
 
   function toast(text) { if (!running) return; $('toast').textContent = text; toastTime = 3; }
@@ -424,7 +552,7 @@
     mesh.rotation.order = 'YXZ'; // so recoil can tilt a unit about its own sideways axis
     v = { mesh };
     if (e.kind) {
-      const height = { factory: 13, mex: 7, nano: 6, turret: 6, silo: 8 }[e.kind], width = e.r * 1.8;
+      const height = { factory: 13, mex: 7, nano: 6, turret: 6, silo: 8, bunker: 6, wall: 6.4, shield: 10, cannon: 13 }[e.kind], width = e.r * 1.8;
       v.bar = new THREE.Group();
       v.bar.position.set(e.x, height, e.z);
       const back = new THREE.Mesh(barGeo, barBack);
@@ -457,12 +585,64 @@
     for (const r of nukeRings) r.outer.visible = r.inner.visible = false;
   }
 
-  // Difficulty is remembered on this device when the browser allows it.
-  const MODE_TEXT = {
-    easy: 'Red earns 25% less metal and fields a smaller army.',
-    medium: 'Both sides play by the same economy rules.',
-    hard: 'Red earns 5% more metal and fields a slightly bigger army.',
-  };
+  // Mission and difficulty are remembered on this device when the browser allows it.
+  const MISSIONS = Sim.MISSIONS, MISSION_ORDER = Sim.MISSION_ORDER;
+  const THEME_MUSIC = { meadow: { bpm: 150, shift: 0 }, volcanic: { bpm: 160, shift: -2 }, snow: { bpm: 138, shift: -5 } };
+  let mission = 'frontline';
+  try { const saved = localStorage.getItem('mission'); if (MISSIONS[saved]) mission = saved; } catch (e) { /* storage blocked */ }
+  // What a difficulty does on the chosen mission, in words.
+  function modeText() {
+    const v = MISSIONS[mission].difficulty[difficulty], pct = Math.round((v.income - 1) * 100);
+    const metal = pct < 0 ? `Red earns ${-pct}% less metal` : pct > 0 ? `Red earns ${pct}% more metal` : 'Red earns the same metal as you';
+    const army = v.army < 0 ? 'fields a smaller army' : v.army > 0 ? 'fields a bigger army' : 'fields the same size army';
+    return `${metal} and ${army}.`;
+  }
+  // Stars: [won, won within par time, the mission's challenge], kept as the best ever on this device.
+  function loadMedals() { try { const v = JSON.parse(localStorage.getItem('medals') || '{}'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } }
+  function saveMedals(id, got) {
+    const all = loadMedals(), had = Array.isArray(all[id]) ? all[id] : [false, false, false];
+    all[id] = had.map((v, i) => !!v || !!got[i]);
+    try { localStorage.setItem('medals', JSON.stringify(all)); } catch (e) { /* storage blocked */ }
+    return had;
+  }
+  const fmtPar = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+  const medalNames = (M) => ['Win the battle', `Win in under ${fmtPar(M.par)}`, M.challenge.text];
+  function renderMissions() {
+    const box = $('missions'), medals = loadMedals();
+    box.textContent = '';
+    for (const id of MISSION_ORDER) {
+      const M = MISSIONS[id], got = medals[id] || [];
+      const label = document.createElement('label');
+      label.className = 'mission ' + M.theme;
+      const input = document.createElement('input');
+      input.type = 'radio'; input.name = 'mission'; input.value = id; input.checked = id === mission;
+      input.addEventListener('change', () => chooseMission(id));
+      const card = document.createElement('span');
+      card.className = 'mcard';
+      const top = document.createElement('span'); top.className = 'mtop';
+      const name = document.createElement('b'); name.textContent = M.name;
+      const stars = document.createElement('span'); stars.className = 'mstars';
+      stars.title = medalNames(M).map((t, i) => `${got[i] ? '★' : '☆'} ${t}`).join('\n');
+      for (let i = 0; i < 3; i++) { const st = document.createElement('i'); st.textContent = '★'; if (got[i]) st.className = 'on'; stars.appendChild(st); }
+      stars.setAttribute('aria-label', `${got.filter(Boolean).length} of 3 stars`);
+      top.append(name, stars);
+      const rate = document.createElement('span'); rate.className = 'mrate';
+      rate.textContent = `Mission ${MISSION_ORDER.indexOf(id) + 1} · ` + ['Starter', 'Hard', 'Brutal'][M.rating - 1];
+      const brief = document.createElement('span'); brief.className = 'mbrief'; brief.textContent = M.brief;
+      card.append(top, rate, brief);
+      label.append(input, card);
+      box.appendChild(label);
+    }
+  }
+  function chooseMission(id) {
+    mission = id;
+    try { localStorage.setItem('mission', id); } catch (e) { /* storage blocked */ }
+    $('modeText').textContent = modeText();
+    $('objective').textContent = MISSIONS[id].objective;
+    buildScenery(MISSIONS[id]);
+    newBattle();
+    renderBoards();
+  }
   // Friendly fire: shots and blasts also hit your own side. Off by default; remembered on this device.
   let friendlyFire = true;
   try { friendlyFire = localStorage.getItem('friendlyFire') !== 'off'; } catch (e) { /* storage blocked */ }
@@ -472,20 +652,24 @@
     try { localStorage.setItem('friendlyFire', friendlyFire ? 'on' : 'off'); } catch (err) { /* storage blocked */ }
   });
   let difficulty = 'medium';
-  try { const saved = localStorage.getItem('difficulty'); if (MODE_TEXT[saved]) difficulty = saved; } catch (e) { /* storage blocked */ }
+  try { const saved = localStorage.getItem('difficulty'); if (['easy', 'medium', 'hard'].includes(saved)) difficulty = saved; } catch (e) { /* storage blocked */ }
   for (const radio of document.querySelectorAll('input[name=mode]')) {
     radio.checked = radio.value === difficulty;
     radio.addEventListener('change', () => {
       difficulty = radio.value;
-      $('modeText').textContent = MODE_TEXT[difficulty];
+      $('modeText').textContent = modeText();
       try { localStorage.setItem('difficulty', difficulty); } catch (e) { /* storage blocked */ }
     });
   }
-  $('modeText').textContent = MODE_TEXT[difficulty];
+  $('modeText').textContent = modeText();
+  $('objective').textContent = MISSIONS[mission].objective;
 
   function newBattle() {
     clearViews();
-    world = Sim.create({ difficulty, friendlyFire });
+    buildScenery(MISSIONS[mission]);
+    world = Sim.create({ difficulty, friendlyFire, mission });
+    lavaWarned = wallWarned = false;
+    domeFlash = 0;
     focus.set(world.player.x, 0, world.player.z);
     Input.reset();
     shake = hurt = 0;
@@ -497,7 +681,8 @@
   }
 
   // What each unit's gun looks like when it fires: [flash size, fire puffs, smoke puffs, sparks].
-  const MUZZLE_FX = { laser: [3.4, 2, 0, 14], bot: [1.1, 0, 0, 3], rocket: [1.7, 0, 2, 3], tank: [3.6, 2, 2, 10], gunship: [0.8, 0, 0, 2], artillery: [5, 3, 4, 12], commander: [5.5, 3, 0, 14], turret: [2.2, 0, 0, 5] };
+  const MUZZLE_FX = { laser: [3.4, 2, 0, 14], bot: [1.1, 0, 0, 3], rocket: [1.7, 0, 2, 3], tank: [3.6, 2, 2, 10], gunship: [0.8, 0, 0, 2], artillery: [5, 3, 4, 12], commander: [5.5, 3, 0, 14], turret: [2.2, 0, 0, 5],
+    strider: [1, 0, 0, 3], flak: [1.4, 0, 1, 4], hover: [2.6, 1, 1, 7], juggernaut: [4, 2, 0, 10], bunker: [2.8, 1, 1, 7], cannon: [8, 5, 8, 20] };
   function muzzleFlash(e) {
     const [flash, fire, smoke, sparks] = MUZZLE_FX[e.kind];
     puff(e.x, e.y, e.z, 1, flash, 'flash');
@@ -518,7 +703,9 @@
     gunship:   { flash: 3.6, fire: [5, 3.1], smoke: [8, 3.5], sparks: 22, debris: [18, 0.45], power: 9, shock: 0, scorch: 0, light: 6, shake: 0.2, air: true },
     commander: { flash: 11, fire: [16, 7], smoke: [26, 8.5], sparks: 90, debris: [50, 0.9], power: 22, shock: 22, scorch: 12, light: 20, shake: 1.6, after: [[0.25, 'tank'], [0.5, 'tank']] },
   };
-  BLAST.builder = BLAST.reclaimer = BLAST.bot;
+  BLAST.juggernaut = { ...BLAST.commander, flash: 13, shock: 26, after: [[0.25, 'tank'], [0.5, 'tank'], [0.8, 'artillery']] };
+  BLAST.builder = BLAST.reclaimer = BLAST.medic = BLAST.strider = BLAST.bot;
+  BLAST.flak = BLAST.rocket; BLAST.hover = BLAST.tank;
   const IMPACT = {
     rocket:    { flash: 2.2, fire: [2, 1.9], smoke: [2, 2.1], sparks: 10, debris: [4, 0.3], power: 10, shock: 3, scorch: 1.6, light: 3, shake: 0.1 },
     tank:      { flash: 3.2, fire: [3, 3.1], smoke: [4, 3.6], dirt: [3, 2.6], sparks: 16, debris: [10, 0.45], power: 13, shock: 5.5, scorch: 2.8, light: 6, shake: 0.25 },
@@ -548,9 +735,10 @@
   // What a shot does when it lands: lasers spit sparks, shells and rockets blow a hole in the ground.
   function impact(e) {
     const k = e.kind;
-    if (k === 'bot' || k === 'turret' || k === 'gunship') {
-      burst(e.x, 1.4, e.z, e.team ? 0xff9a6a : 0x9fe8ff, k === 'turret' ? 10 : k === 'gunship' ? 4 : 7, 9, 0.18, 0.3);
-      puff(e.x, 1.4, e.z, 1, k === 'turret' ? 1.8 : 1.1, 'flash');
+    if (k === 'bot' || k === 'turret' || k === 'gunship' || k === 'strider' || k === 'bunker' || k === 'flak') {
+      const big = k === 'turret' || k === 'bunker';
+      burst(e.x, 1.4, e.z, k === 'flak' ? 0xffe070 : e.team ? 0xff9a6a : 0x9fe8ff, big ? 10 : k === 'gunship' ? 4 : 7, 9, 0.18, 0.3);
+      puff(e.x, 1.4, e.z, 1, big ? 1.8 : 1.1, 'flash');
       return;
     }
     detonate(IMPACT[k] || IMPACT.rocket, e.x, e.z, 1.2);
@@ -560,7 +748,8 @@
   function onKill(e) {
     const mult = Sim.SCORE.mult[world.difficulty] || 1;
     const value = e.what in Sim.SCORE.building ? Sim.SCORE.building[e.what] : (Sim.TYPES[e.what] || {}).cost || 0;
-    feed(`Destroyed ${NAMES[e.what] || e.what}`, Math.round((value + (e.what === 'medic' ? Sim.SCORE.medic : 0)) * mult));
+    const charging = !world.teams[0].nukeReady && world.buildings.some((b) => b.team === 0 && b.kind === 'silo' && b.hp > 0);
+    feed(`Destroyed ${NAMES[e.what] || e.what}${charging ? ' · nuke +1%' : ''}`, Math.round((value + (e.what === 'medic' ? Sim.SCORE.medic : 0)) * mult));
     if (e.what === 'commander') announce('Commander down', 'Enemy commander destroyed');
     else if (e.what === 'silo') announce('Silo destroyed', 'No more red nukes');
     else if (e.what === 'medic') announce('Medic down', `+${Sim.MEDIC_BOUNTY} metal`);
@@ -601,24 +790,27 @@
   }
 
   // ---------- Sound ----------
-  const HIT_SOUND = { bot: 'hit-laser', turret: 'hit-laser', gunship: 'hit-laser', laser: 'hit-laser', rocket: 'hit-rocket', tank: 'hit-tank', artillery: 'hit-artillery', commander: 'hit-commander' };
-  const BOOM_SOUND = { tank: 'boom-tank', artillery: 'boom-artillery', gunship: 'boom-gunship', commander: 'boom-commander', rocket: 'boom-rocket' };
-  let energy = 0; // how much is going on; it drives how intense the music gets
+  const HIT_SOUND = { bot: 'hit-laser', turret: 'hit-laser', gunship: 'hit-laser', laser: 'hit-laser', rocket: 'hit-rocket', tank: 'hit-tank', artillery: 'hit-artillery', commander: 'hit-commander',
+    strider: 'hit-laser', flak: 'hit-laser', bunker: 'hit-laser', hover: 'hit-rocket', juggernaut: 'hit-rocket' };
+  const BOOM_SOUND = { tank: 'boom-tank', artillery: 'boom-artillery', gunship: 'boom-gunship', commander: 'boom-commander', rocket: 'boom-rocket',
+    hover: 'boom-tank', flak: 'boom-rocket', juggernaut: 'boom-commander' };
+  const FIRE_SOUND = { strider: 'bot', flak: 'gunship', hover: 'tank', juggernaut: 'commander', bunker: 'turret' }; // new guns borrow a voice
+  let energy = 0, lastShimmer = 0, lastSizzle = 0, lavaWarned = false, wallWarned = false; // energy drives how intense the music gets
   const medicSeen = [false, false];
   function playEvent(e) {
     switch (e.type) {
-      case 'fire': Sound.play('fire-' + e.kind, e.x, e.z, { team: e.team, mine: e.mine }); energy += 0.015; break;
+      case 'fire': Sound.play('fire-' + (FIRE_SOUND[e.kind] || e.kind), e.x, e.z, { team: e.team, mine: e.mine }); energy += 0.015; break;
       case 'hit':
         Sound.play(HIT_SOUND[e.kind] || 'hit-rocket', e.x, e.z);
         energy += e.big ? 0.05 : 0.004;
-        if (e.kind === 'artillery' || e.kind === 'commander') Sound.duck(0.4);
+        if (e.kind === 'artillery' || e.kind === 'commander') Sound.duck(0.4, e.x, e.z);
         break;
       case 'boom':
         Sound.play(BOOM_SOUND[e.what] || 'boom-bot', e.x, e.z);
         energy += 0.2;
-        if (BOOM_SOUND[e.what] && e.what !== 'rocket') Sound.duck(0.35);
+        if (BOOM_SOUND[e.what] && e.what !== 'rocket') Sound.duck(0.35, e.x, e.z);
         break;
-      case 'collapse': Sound.play(e.what === 'factory' ? 'boom-factory' : 'boom-small', e.x, e.z); energy += 0.8; Sound.duck(0.5); break;
+      case 'collapse': Sound.play(e.what === 'factory' ? 'boom-factory' : 'boom-small', e.x, e.z); energy += 0.8; Sound.duck(0.5, e.x, e.z); break;
       case 'hurt': Sound.play('hurt'); energy += 0.25; break;
       case 'died': Sound.play('died'); break;
       case 'takeover': Sound.play('switch'); break;
@@ -633,9 +825,14 @@
       case 'nukeLaunch': Sound.play('nuke-launch'); energy += 1.5; break;
       case 'nuke': Sound.play('nuke'); Sound.duck(0.9); energy += 3; break;
       case 'bounty':
-        if (e.team === 0) { Sound.play('bounty'); toast(`Enemy medic destroyed! +${e.amount} metal`); }
+        if (e.what === 'juggernaut') { Sound.play('bounty'); toast(`Juggernaut destroyed! +${e.amount} metal`); }
+        else if (e.team === 0) { Sound.play('bounty'); toast(`Enemy medic destroyed! +${e.amount} metal`); }
         else toast('We lost a medic. Red gets a metal bounty.');
         break;
+      case 'shieldHit': { const now = performance.now(); if (now - lastShimmer > 90) { lastShimmer = now; Sound.play('shield-hit', e.x, e.z); } break; }
+      case 'cannonFire': Sound.play('cannon', e.x, e.z); Sound.play('shell-whistle', e.tx, e.tz); energy += 0.3; break;
+      case 'strike': Sound.play('hit-artillery', e.x, e.z); Sound.duck(0.4, e.x, e.z); energy += 0.4; break;
+      case 'boss': Sound.play('boss'); Sound.duck(0.6); energy += 2; break;
       case 'spawn':
         if (e.what === 'medic' && !medicSeen[e.team]) {
           medicSeen[e.team] = true;
@@ -680,6 +877,19 @@
       else if (e.type === 'hitmark') hitTime = 0.14;
       else if (e.type === 'nukeReady') { if (e.team === 0) toast(Input.touch ? 'Nuke ready. Tap NUKE to hit their biggest group.' : 'Nuke ready. Aim with the blue ring and press F.'); }
       else if (e.type === 'nukeLaunch') onNukeLaunch(e);
+      else if (e.type === 'shieldHit') {
+        domeFlash = Math.min(1, domeFlash + (e.big ? 0.5 : 0.18));
+        if (near(e)) { burst(e.x, 3, e.z, 0x9fe8ff, e.big ? 30 : 8, 8, 0.25, 0.4); puff(e.x, 3, e.z, 1, e.big ? 4 : 1.6, 'flash'); }
+      } else if (e.type === 'cannonFire') {
+        recoil.set(e.id, 1);
+        const a = Math.atan2(e.tx - e.x, e.tz - e.z);
+        if (near(e, 20000)) muzzleFlash({ kind: 'cannon', x: e.x + Math.sin(a) * 7, y: 11, z: e.z + Math.cos(a) * 7, heading: a, team: 1 });
+        if (world.player.alive && Math.hypot(e.tx - world.player.x, e.tz - world.player.z) < 14) toast('Cannon shell incoming! Get out of the ring.');
+      } else if (e.type === 'strike') { blast('artillery', e.x, e.z, 1.5); shock(e.x, e.z, 14, 0xffb070); }
+      else if (e.type === 'boss') {
+        announce('Juggernaut inbound', `Destroy it for +${Sim.BOSS_BOUNTY} metal`);
+        burst(e.x, 8, e.z, 0xff6a40, 80, 18, 0.8);
+      } else if (e.type === 'storm') toast(e.on ? 'A snowstorm rolls in. Everything on the ground slows down.' : 'The storm is clearing.');
       else if (e.type === 'nuke') onNuke(e);
       else if (e.type === 'rally') {
         burst(e.x, 6, e.z, 0xffe08a, 80, 20, 0.9);
@@ -694,8 +904,14 @@
           scene.add(rubble);
           rubbles.push(rubble);
         }
-        const name = { factory: 'factory', mex: 'metal extractor', nano: 'construction turret', turret: 'turret', silo: 'nuke silo' }[e.what];
-        toast(e.team ? `Enemy ${name} destroyed!` : `We lost a ${name}`);
+        if (e.what === 'shield') announce('Shield down', 'Their inner base is open');
+        else if (e.what === 'cannon') announce('Cannon destroyed', 'No more shelling');
+        else if (e.forward) announce('Forward factory down', 'Push across the river');
+        else if (e.what === 'wall') { if (!wallWarned) { wallWarned = true; toast(e.team ? 'The wall is breached!' : 'We lost a wall section'); } }
+        else {
+          const name = { factory: 'factory', mex: 'metal extractor', nano: 'construction turret', turret: 'turret', silo: 'nuke silo', bunker: 'bunker' }[e.what] || NAMES[e.what];
+          toast(e.team ? `Enemy ${name} destroyed!` : `We lost a ${name}`);
+        }
       } else if (e.type === 'died') {
         burst(e.x, 1.5, e.z, 0x6fd0ff, 50, 14, 0.5);
         shake = 1;
@@ -875,7 +1091,22 @@
     let beams = 0;
     for (const u of world.units) {
       const m = view(u).mesh;
-      const y = u.air ? 6 + Math.sin(time * 3 + u.id) * 0.4 : u.type === 'bot' || u.type === 'rocket' ? Math.abs(Math.sin(time * 9 + u.id)) * 0.2 : 0;
+      let y = u.air ? 6 + Math.sin(time * 3 + u.id) * 0.4 : u.type === 'bot' || u.type === 'rocket' ? Math.abs(Math.sin(time * 9 + u.id)) * 0.2
+        : u.hover ? 0.35 + Math.sin(time * 4 + u.id) * 0.12 : 0;
+      if (u.climb) { // a strider walks up and over the rocks it crosses
+        for (const o of world.map.obstacles) {
+          if (o.flat) continue;
+          const d = Math.hypot(u.x - o.x, u.z - o.z);
+          if (d < o.r + u.r) y = Math.max(y, (o.kind === 'ridge' ? 1.9 : o.kind === 'tree' ? 3 : 1.1) * o.r * Math.sqrt(1 - Math.min(1, (d / (o.r + u.r)) ** 2)));
+        }
+      }
+      if (u.burning && world.time - u.burning < 0.15 && Math.random() < dt * 20) {
+        burst(u.x, 0.6, u.z, 0xff7a20, 3, 5, 0.25, 0.4);
+        if (u.controlled) {
+          if (!lavaWarned) { lavaWarned = true; toast('Lava burns! Cross at the bridges or the ford.'); }
+          const now = performance.now(); if (now - lastSizzle > 300) { lastSizzle = now; Sound.play('sizzle'); }
+        }
+      }
       m.position.set(u.x, y, u.z);
       m.rotation.y = u.heading;
       const rc = recoil.get(u.id) || 0; // kick back and tip up a little after each shot
@@ -920,7 +1151,7 @@
       if (b.hp <= 0) continue;
       const v = view(b);
       v.mesh.position.set(b.x, 0, b.z);
-      v.mesh.rotation.y = b.kind === 'turret' ? b.heading : b.kind === 'nano' && b.working
+      v.mesh.rotation.y = b.kind === 'turret' || b.kind === 'bunker' || b.kind === 'cannon' ? b.heading : b.kind === 'nano' && b.working
         ? Math.atan2(b.working.x - b.x, b.working.z - b.z) : b.team ? 0 : Math.PI;
       // Construction turrets spray green at the factory they are helping.
       if (b.kind === 'nano' && b.working && beams < 80) {
@@ -929,15 +1160,15 @@
         put(beamMesh, beams++, b.x + dx / 2, 3.8, b.z + dz / 2, Math.atan2(dx, dz), width, width, len, 0x5ee08a);
       }
       v.mesh.scale.y = 0.15 + 0.85 * b.progress; // extractors rise as they are built
-      if (b.kind === 'turret') {
+      if (KICK[b.kind]) {
         const rc = recoil.get(b.id) || 0;
-        v.mesh.position.set(b.x - Math.sin(b.heading) * KICK.turret * rc, 0, b.z - Math.cos(b.heading) * KICK.turret * rc);
-        v.mesh.rotation.x = -TILT.turret * rc;
+        v.mesh.position.set(b.x - Math.sin(b.heading) * KICK[b.kind] * rc, 0, b.z - Math.cos(b.heading) * KICK[b.kind] * rc);
+        v.mesh.rotation.x = -TILT[b.kind] * rc;
       }
       const f = Math.max(0.001, b.hp / b.max);
       v.fill.scale.x = v.width * f;
       v.fill.position.x = (-v.width * (1 - f)) / 2;
-      v.bar.visible = f < 1 || (b.team === 1 && b.kind !== 'mex' && b.kind !== 'nano');
+      v.bar.visible = f < 1 || (b.team === 1 && b.kind !== 'mex' && b.kind !== 'nano' && b.kind !== 'wall');
     }
     finish(beamMesh, beams);
 
@@ -1041,7 +1272,12 @@
         trail(x - sn * 2, y, z - cs * 2, 2.6, 70);
       } else if (s.kind === 'laser') { // the commander's piercing beam: long, bright and wide
         streak(0.34, 15, blue ? 0xe4f9ff : 0xffe4d8, blue ? 0x2a9bff : 0xff2a10, 1.7, 17, 3);
-      } else if (s.kind === 'turret') streak(0.22, 4.2, blue ? 0xb8f4ff : 0xffd8c0, blue ? 0x2a9bff : 0xff3a1a, 0.9, 5.5);
+      } else if (s.kind === 'hover') { // a smaller glowing shell
+        put(shellMesh, ns++, x, y, z, ry, 0.6, 0.6, 2.2, blue ? 0xa8ecff : 0xffc060, 2.4);
+        put(haloMesh, nh++, x, y, z, ry, 1.6, 1.6, 3.2, blue ? 0x2a9bff : 0xff7a20, 1);
+      } else if (s.kind === 'juggernaut') streak(0.5, 6, 0xffe0d0, 0xff2a10, 2.2, 8, 3);
+      else if (s.kind === 'flak') streak(0.14, 1.6, 0xfff0a0, 0xffb020, 0.5, 2.2, 2.4);
+      else if (s.kind === 'turret' || s.kind === 'bunker') { const k = s.kind === 'bunker' ? 1.3 : 1; streak(0.22 * k, 4.2, blue ? 0xb8f4ff : 0xffd8c0, blue ? 0x2a9bff : 0xff3a1a, 0.9 * k, 5.5); }
       else if (s.kind === 'gunship') streak(0.1, 1.7, blue ? 0xd8f2ff : 0xfff0b0, blue ? 0x58b4ff : 0xff9a20, 0.35, 2.4, 2);
       else streak(0.12, 2.8, blue ? 0xb8f4ff : 0xffd8c0, blue ? 0x2a9bff : 0xff3a1a, 0.55, 3.8); // bot laser
     }
@@ -1067,6 +1303,51 @@
       r.inner.position.set(q.tx, 0.32, q.tz); r.inner.scale.setScalar(Sim.NUKE.kill * (1 - f) + 1);
     });
     for (let i = world.nukes.length; i < nukeRings.length; i++) nukeRings[i].outer.visible = nukeRings[i].inner.visible = false;
+    // Cannon shells: an arc from the fortress onto a pulsing ring.
+    world.strikes.forEach((k, i) => {
+      const f = k.age / k.dur;
+      const sx = k.sx + (k.x - k.sx) * f, sz = k.sz + (k.z - k.sz) * f, sy = 11 + Math.sin(f * Math.PI) * 70 - f * 11;
+      if (ns < 200 && nh < 400) {
+        put(shellMesh, ns++, sx, sy, sz, 0, 1.6, 1.6, 1.6, 0xffc070, 2.6);
+        put(haloMesh, nh++, sx, sy, sz, 0, 4, 4, 4, 0xff6a20, 1);
+        trail(sx, sy, sz, 2, 70);
+      }
+      const r = strikeRings[i];
+      if (!r) return;
+      r.visible = true;
+      r.position.set(k.x, 0.3, k.z);
+      r.scale.setScalar(Sim.BUILDINGS.cannon.radius * (1.2 - 0.2 * f));
+      r.material.opacity = 0.5 + 0.5 * Math.abs(Math.sin(time * (8 + f * 16)));
+    });
+    for (let i = world.strikes.length; i < strikeRings.length; i++) strikeRings[i].visible = false;
+    // The shield dome sits over its generator while it stands, flaring when it stops a shot.
+    const gen = world.dome && world.dome();
+    shieldDome.visible = !!gen;
+    if (gen) {
+      shieldDome.position.set(gen.x, 0, gen.z);
+      domeFlash = Math.max(0, domeFlash - dt * 2.5);
+      domeMat.opacity = 0.11 + 0.04 * Math.sin(time * 2) + domeFlash * 0.25;
+      domeWire.opacity = 0.09 + domeFlash * 0.2;
+    }
+    // Lava breathes; snow and ash drift past the camera; a storm pulls the haze in.
+    if (lavaGlow) lavaGlow.emissiveIntensity = 1.4 + 0.35 * Math.sin(time * 1.7) + 0.15 * Math.sin(time * 4.3);
+    flakes.visible = world.map.theme === 'snow' || (world.map.theme === 'volcanic' && quality === 'high');
+    if (flakes.visible) {
+      const ash = world.map.theme === 'volcanic', storm = world.storm || 0;
+      flakeMat.color.setHex(ash ? 0xff9a50 : 0xffffff); // embers drift up from the lava; snow falls
+      flakeMat.size = ash ? 0.2 : 0.32 + storm * 0.15;
+      const a = flakeGeo.attributes.position.array, fall = (ash ? -1.5 : 4 + storm * 6) * dt, drift = (ash ? 0.8 : 2 + storm * 14) * dt;
+      for (let i = 0; i < a.length; i += 3) {
+        a[i + 1] -= fall * (0.6 + (i % 7) * 0.1); a[i] += drift;
+        if (a[i + 1] > 50) a[i + 1] -= 50;
+        if (a[i + 1] < 0) { a[i + 1] += 50; a[i] = (Math.random() - 0.5) * 140; a[i + 2] = (Math.random() - 0.5) * 140; }
+        if (a[i] > 70) a[i] -= 140;
+      }
+      flakeGeo.attributes.position.needsUpdate = true;
+      flakes.position.set(camera.position.x, 0, camera.position.z);
+    }
+    scene.fog.far = look.fogFar - (world.storm || 0) * 250;
+    scene.fog.near = 120 - (world.storm || 0) * 80;
     // Your own nuke, when ready: a blue ring shows where it would land.
     const showAim = running && world.teams[0].nukeReady && p.alive && !Input.touch;
     nukeAim.visible = showAim;
@@ -1145,23 +1426,40 @@
   // ---------- HUD ----------
   const map = $('map').getContext('2d');
   function drawMap() {
+    const BOUNDS = world.bounds, M = world.map;
     const W = 60, H = 180, X = (x) => ((x + BOUNDS.x) / (BOUNDS.x * 2)) * (W - 8) + 4, Z = (z) => ((z + BOUNDS.z) / (BOUNDS.z * 2)) * (H - 8) + 4;
     map.clearRect(0, 0, W, H);
     const colors = ['#3aa0ff', '#ff5a44'];
-    map.fillStyle = '#e8f1f5';
-    map.fillStyle = 'rgba(80,150,180,.7)';
-    for (const o of Sim.OBSTACLES) if (o.kind === 'water') map.fillRect(X(o.x) - 4, Z(o.z) - 3, 8, 6);
+    if (M.river) { // the lava river, with gaps at the crossings
+      map.fillStyle = 'rgba(255,110,30,.75)';
+      for (let x = -BOUNDS.x; x <= BOUNDS.x; x += 2) {
+        if (M.river.crossings.some((c) => Math.abs(x - c.x) < c.hw)) continue;
+        const z = Sim.riverZ(M.river, x);
+        map.fillRect(X(x) - 0.6, Z(z - M.river.band), 1.6, Math.max(2, Z(z + M.river.band) - Z(z - M.river.band)));
+      }
+    }
+    for (const o of M.obstacles) {
+      if (!o.flat) continue;
+      map.fillStyle = o.kind === 'lava' ? 'rgba(255,110,30,.7)' : o.kind === 'ice' ? 'rgba(200,235,250,.7)' : 'rgba(80,150,180,.7)';
+      map.fillRect(X(o.x) - 4, Z(o.z) - 3, 8, 6);
+    }
     map.fillStyle = 'rgba(160,160,150,.6)';
-    for (const o of Sim.OBSTACLES) if (o.kind !== 'water') map.fillRect(X(o.x) - 1, Z(o.z) - 1, 2, 2);
+    for (const o of M.obstacles) if (!o.flat) map.fillRect(X(o.x) - 1, Z(o.z) - 1, 2, 2);
+    const gen = world.dome();
+    if (gen) {
+      map.strokeStyle = 'rgba(255,170,130,.7)'; map.lineWidth = 1;
+      map.beginPath(); map.ellipse(X(gen.x), Z(gen.z), (Sim.BUILDINGS.shield.dome / (BOUNDS.x * 2)) * (W - 8), (Sim.BUILDINGS.shield.dome / (BOUNDS.z * 2)) * (H - 8), 0, 0, TAU); map.stroke();
+    }
     map.fillStyle = '#e8f1f5';
     for (const spot of world.spots) if (!spot.mex) map.fillRect(X(spot.x) - 1.5, Z(spot.z) - 1.5, 3, 3);
     for (const b of world.buildings) {
       if (b.hp <= 0) continue;
-      map.fillStyle = colors[b.team];
-      const s = b.kind === 'factory' ? 7 : 4;
+      map.fillStyle = b.kind === 'wall' ? 'rgba(255,150,130,.8)' : colors[b.team];
+      const s = b.kind === 'factory' ? 7 : b.kind === 'wall' ? 2 : 4;
       map.fillRect(X(b.x) - s / 2, Z(b.z) - s / 2, s, s);
     }
     for (const u of world.units) {
+      if (u.type === 'juggernaut') { map.fillStyle = '#ffb020'; map.fillRect(X(u.x) - 3, Z(u.z) - 3, 6, 6); continue; }
       if (u.type === 'medic') { map.fillStyle = '#7dffa8'; map.fillRect(X(u.x) - 2, Z(u.z) - 2, 4, 4); map.strokeStyle = colors[u.team]; map.lineWidth = 1; map.strokeRect(X(u.x) - 2.5, Z(u.z) - 2.5, 5, 5); continue; }
       map.fillStyle = colors[u.team];
       map.fillRect(X(u.x) - 1, Z(u.z) - 1, 2, 2);
@@ -1246,8 +1544,8 @@
   let boardFilter = '';
   const RESULT = { win: 'Win', loss: 'Loss' };
   function fmtTime(t) { return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`; }
-  function renderBoard(table, note, diff) {
-    const rows = Board.top(diff, 10);
+  function renderBoard(table, note, which, diff) {
+    const rows = Board.top(which, diff, 10);
     table.textContent = '';
     const head = table.insertRow();
     for (const [h, cls] of [['#', 'rank'], ['Callsign', ''], ['Score', 'num'], ['Mode', ''], ['Result', '']]) {
@@ -1268,8 +1566,11 @@
       : 'Everyone\'s best run. Yours is highlighted.';
   }
   function renderBoards() {
-    renderBoard($('startBoard'), $('startBoardNote'), '');
-    renderBoard($('endBoard'), $('endBoardNote'), boardFilter);
+    renderBoard($('startBoard'), $('startBoardNote'), mission, '');
+    $('startBoardTitle').textContent = `Leaderboard · ${MISSIONS[mission].name}`;
+    const shown = world ? world.mission : mission;
+    renderBoard($('endBoard'), $('endBoardNote'), shown, boardFilter);
+    $('endBoardTitle').textContent = `Leaderboard · ${MISSIONS[shown].name}`;
   }
   Board.onChange(renderBoards);
   for (const chip of document.querySelectorAll('.chip')) {
@@ -1289,8 +1590,21 @@
     Sound.stopMusic();
     Sound.jingle(won);
     const sc = world.score(), S = world.stats;
-    lastResult = { score: sc.total, difficulty: world.difficulty, result: won ? 'win' : 'loss', time: world.time, kills: world.kills };
-    $('endEyebrow').textContent = `${world.difficulty}${world.friendlyFire ? ' · friendly fire' : ''} · ${fmtTime(world.time)}`;
+    lastResult = { score: sc.total, difficulty: world.difficulty, result: won ? 'win' : 'loss', time: world.time, kills: world.kills, mission: world.mission };
+    $('endEyebrow').textContent = `${world.map.name} · ${world.difficulty}${world.friendlyFire ? ' · friendly fire' : ''} · ${fmtTime(world.time)}`;
+    // Stars for this battle, and which of them are new.
+    const got = world.medals(), had = saveMedals(world.mission, got), names = medalNames(world.map), medalBox = $('medals');
+    medalBox.textContent = '';
+    got.forEach((on, i) => {
+      const row = document.createElement('div');
+      row.className = 'medal' + (on ? ' on' : '');
+      const st = document.createElement('i'); st.textContent = '★';
+      const tx = document.createElement('span'); tx.textContent = names[i];
+      row.append(st, tx);
+      if (on && !had[i]) { const nw = document.createElement('b'); nw.textContent = 'New'; row.appendChild(nw); }
+      medalBox.appendChild(row);
+    });
+    renderMissions();
     $('endTitle').textContent = won ? 'Victory' : 'Defeat';
     $('endTitle').className = won ? 'win' : 'loss';
     $('endText').textContent = won ? 'Their factories and extractors are rubble.' : 'Your base has fallen. The red army holds the field.';
@@ -1340,7 +1654,7 @@
     $('postBtn').disabled = true;
     $('postNote').textContent = 'Posting…';
     const r = await Board.submit({ ...lastResult, callsign });
-    const rank = Board.top('', 50).findIndex((x) => Board.shared ? x.id === Board.me : x.score === lastResult.score) + 1;
+    const rank = Board.top(lastResult.mission, '', 50).findIndex((x) => Board.shared ? x.id === Board.me : x.score === lastResult.score) + 1;
     $('postNote').textContent = r.shared
       ? (r.improved ? `Posted${rank ? `: you're #${rank}` : ''}.` : `Saved. Your best of ${r.best.toLocaleString()} still stands.`)
       : r.reason === 'readonly' ? 'Saved on this device. Posting to the shared board needs contributor access to this page.'
@@ -1358,9 +1672,11 @@
     newBattle();
     energy = 0;
     medicSeen[0] = medicSeen[1] = false;
+    Sound.setTheme(THEME_MUSIC[MISSIONS[mission].theme]);
     Sound.startMusic();
     running = true;
-    toast(friendlyFire ? 'Friendly fire is on. Watch your aim.' : 'Hold the metal. Destroy their factories.');
+    announce(MISSIONS[mission].name, `Mission ${MISSION_ORDER.indexOf(mission) + 1}`);
+    toast(MISSIONS[mission].objective + (friendlyFire ? ' Friendly fire is on.' : ''));
     Input.focus();
   }
   function toStartScreen() {
@@ -1372,7 +1688,18 @@
     $('start').hidden = false;
     newBattle();
   }
-  $('quit').addEventListener('click', toStartScreen);
+  // Quitting throws the battle away, so it takes a second tap (Q works too while paused).
+  let quitArmed = 0;
+  function disarmQuit() { quitArmed = 0; $('quit').classList.remove('armed'); $('quit').textContent = 'Quit to main menu'; }
+  function askQuit() {
+    if (performance.now() - quitArmed < 4000) { disarmQuit(); toStartScreen(); return; }
+    quitArmed = performance.now();
+    $('quit').classList.add('armed');
+    $('quit').textContent = 'Tap again to quit (battle is lost)';
+    setTimeout(() => { if (quitArmed && performance.now() - quitArmed >= 4000) disarmQuit(); }, 4100);
+  }
+  $('quit').addEventListener('click', askQuit);
+  addEventListener('keydown', (e) => { if (!$('pause').hidden && (e.key === 'q' || e.key === 'Q')) { e.preventDefault(); askQuit(); } });
   $('pauseBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); pause('Paused.'); });
   $('ecoMini').addEventListener('pointerdown', (e) => { e.preventDefault(); document.body.classList.toggle('ecoOpen'); });
   // The pause menu holds the settings that used to crowd the screen on phones.
@@ -1395,6 +1722,7 @@
     $('pauseText').textContent = why;
     refreshPauseMenu();
     $('audioDiag').textContent = Sound.diag();
+    disarmQuit();
     $('pause').hidden = false;
     $('resume').focus();
   }
@@ -1428,12 +1756,14 @@
       handleEvents(true);
     }
     Sound.tick(dt);
+    if (running && !world.over && Sound.ready && !Sound.musicOn) Sound.startMusic(); // music must never stay stopped mid-battle
     if (running && Sound.blocked && toastTime <= 0) toast('Your device paused the sound. Tap or press any key to bring it back.');
     draw(dt, time);
     hud(dt);
     renderer.render(scene, camera);
     requestAnimationFrame(frame);
   }
+  renderMissions();
   newBattle();
   document.body.classList.add('menu');
   setView(firstPerson);

@@ -23,8 +23,8 @@ const Input = (() => {
     state.touch = on;
     document.body.classList.toggle('touch', on);
     const rows = on
-      ? [['Move', 'Drag your left thumb'], ['Fire', 'Hold the right side. It aims for you, or drag to aim'], ['Dodge', 'Tap DODGE for a burst of speed'], ['Switch', 'Tap SWITCH to jump to another unit'], ['Nuke', 'Tap NUKE when it appears; it hits their biggest group'], ['D-Gun', 'Appears while you pilot the commander']]
-      : [['Move', 'W A S D or arrow keys'], ['Fire', 'Aim with the mouse, hold click'], ['Dodge', 'Space'], ['Switch', 'Tab, Shift+Tab back'], ['Nuke', 'F, when charged: lands at your cursor'], ['D-Gun', 'G or right click, as the commander'], ['View', 'V for first person'], ['Pause', 'Esc or P']];
+      ? [['Move', 'Drag your left thumb'], ['Fire', 'Hold the right side. It aims for you, or drag to aim'], ['Dodge', 'Tap DODGE for a burst of speed'], ['Switch', 'Tap SWITCH to jump to another unit'], ['Nuke', 'Each kill charges it 1%. Tap NUKE when it appears'], ['D-Gun', 'Appears while you pilot the commander']]
+      : [['Move', 'W A S D or arrow keys'], ['Fire', 'Aim with the mouse, hold click'], ['Dodge', 'Space'], ['Switch', 'Tab, Shift+Tab back'], ['Nuke', 'F, when charged (each kill adds 1%): lands at your cursor'], ['D-Gun', 'G or right click, as the commander'], ['View', 'V for first person'], ['Pause', 'Esc, P or the MENU button; Q quits to the menu']];
     document.getElementById('how').innerHTML = rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
   }
   setTouch(matchMedia('(pointer: coarse)').matches);
@@ -123,7 +123,12 @@ const Input = (() => {
     if (e.code === 'Space' && e.target.tagName !== 'BUTTON') { e.preventDefault(); if (!e.repeat) state.dashQueued = true; }
     if (MOVE_KEYS[e.code] || e.code === 'KeyQ' || e.code === 'KeyE') { e.preventDefault(); keys.add(e.code); }
   });
-  window.addEventListener('keyup', (e) => keys.delete(e.code));
+  window.addEventListener('keyup', (e) => {
+    keys.delete(e.code);
+    // On a Mac, keys released while Cmd is held never send a keyup, so they would stay pressed. Drop them all with Cmd.
+    if (e.key === 'Meta' || e.code === 'MetaLeft' || e.code === 'MetaRight') keys.clear();
+  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) state.reset(); });
 
   state.reset = () => {
     keys.clear();

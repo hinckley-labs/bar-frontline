@@ -194,6 +194,79 @@ const Models = (() => {
       [B, T, 1.5, 3, 1.5, 3.6, 1.9, 0], [B, T, 1.5, 3, 1.5, -3.6, 1.9, 0], [C, STEEL, 0.25, 3, 0.25, 3.6, 4.8, 0], [B, 0xff5040, 0.6, 0.35, 0.6, 3.6, 6.4, 0],
     ];
   });
+  // ---------- Mission units ----------
+  // Strider: a low body on four long spider legs, with twin guns.
+  const strider = (t) => mesh('strider' + t, () => {
+    const T = TEAM[t], Td = shade(T, 0.7);
+    const p = [[B, T, 1.5, 0.7, 1.7, 0, 2.2, 0], [B, Td, 1.1, 0.4, 1.2, 0, 2.7, -0.1], [B, GLASS, 0.6, 0.14, 0.06, 0, 2.5, 0.86],
+      [C, DARK, 0.22, 1.3, 0.22, 0.45, 2.25, 0.95, Q], [C, DARK, 0.22, 1.3, 0.22, -0.45, 2.25, 0.95, Q]];
+    for (const [sx, sz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+      p.push([B, STEEL, 0.22, 0.22, 1.6, sx * 1.2, 2.35, sz * 0.8, sz * 0.5, -sx * 0.5]);
+      p.push([B, DARK, 0.2, 2.3, 0.2, sx * 1.9, 1.15, sz * 1.25, sz * 0.25, -sx * 0.18]);
+    }
+    return p;
+  });
+  // Flak: a squat walker carrying a twin-barrel gun pointed at the sky.
+  const flak = (t) => mesh('flak' + t, () => {
+    const T = TEAM[t], Td = shade(T, 0.7);
+    return [
+      [B, DARK, 0.6, 0.3, 1.1, -0.65, 0.15, 0.1], [B, DARK, 0.6, 0.3, 1.1, 0.65, 0.15, 0.1], [B, STEEL, 0.4, 1, 0.5, -0.65, 0.7, 0], [B, STEEL, 0.4, 1, 0.5, 0.65, 0.7, 0],
+      [B, T, 1.9, 0.9, 1.6, 0, 1.6, 0], [B, YELLOW, 1.92, 0.18, 1.62, 0, 1.25, 0], [C, Td, 1.3, 0.6, 1.3, 0, 2.3, 0],
+      [C, DARK, 0.3, 2.2, 0.3, 0.32, 3, 0.8, 0.9], [C, DARK, 0.3, 2.2, 0.3, -0.32, 3, 0.8, 0.9], [B, GLASS, 0.5, 0.15, 0.1, 0, 2.4, 0.66],
+    ];
+  });
+  // Hover tank: a flat wedge on a skirt, with a fan glow underneath and a stubby cannon.
+  const hover = (t) => mesh('hover' + t, () => {
+    const T = TEAM[t], Td = shade(T, 0.7), Tl = shade(T, 1.15);
+    return [
+      [B, 0x1f252a, 4, 0.6, 4.6, 0, 0.5, 0], [B, 0x7fd8ff, 3.4, 0.1, 4, 0, 0.18, 0], [B, T, 3.6, 0.8, 4, 0, 1.15, -0.1], [B, Tl, 3.2, 0.4, 1.2, 0, 1.4, 1.9, -0.4],
+      [B, Td, 2, 0.8, 1.9, 0, 1.9, -0.4], [C, STEEL, 0.4, 3, 0.4, 0, 2, 1.8, Q], [B, GLASS, 1, 0.2, 0.1, 0, 2, 0.56], [C, DARK, 1.1, 0.5, 1.1, -1.3, 1.6, -1.8], [C, DARK, 1.1, 0.5, 1.1, 1.3, 1.6, -1.8],
+    ];
+  });
+  // Juggernaut: a giant armoured walker with a beam cannon on each arm.
+  const juggernaut = (t) => mesh('juggernaut' + t, () => {
+    const T = TEAM[t], Td = shade(T, 0.65), Tl = shade(T, 1.15);
+    return [
+      [B, DARK, 2.4, 6, 3, -2.6, 3, 0], [B, DARK, 2.4, 6, 3, 2.6, 3, 0], [B, T, 3.2, 1.2, 4.4, -2.6, 0.6, 0.6], [B, T, 3.2, 1.2, 4.4, 2.6, 0.6, 0.6],
+      [B, Td, 2.8, 1.6, 2.6, -2.6, 5, 0.3], [B, Td, 2.8, 1.6, 2.6, 2.6, 5, 0.3], [B, DARK, 6, 1.4, 4, 0, 6.6, 0],
+      [B, T, 8, 4.6, 5.6, 0, 9.4, 0], [B, Tl, 6, 1.4, 0.3, 0, 10.4, 2.85], [B, DARK, 4.4, 3.2, 2, 0, 9.4, -3.4], [B, LIGHT, 3, 0.6, 0.3, 0, 11.2, 2.9],
+      [B, STEEL, 3, 2, 3, 0, 12.6, 0.4], [B, 0xff5040, 2, 0.4, 0.3, 0, 12.7, 1.95],
+      [B, Td, 2.4, 2.4, 3, -5.2, 10, 0], [B, Td, 2.4, 2.4, 3, 5.2, 10, 0], [C, DARK, 1.3, 4.2, 1.3, -5.2, 9, 3, Q], [C, DARK, 1.3, 4.2, 1.3, 5.2, 9, 3, Q],
+      [C, 0xff6a40, 1, 0.5, 1, -5.2, 9, 5.2, Q], [C, 0xff6a40, 1, 0.5, 1, 5.2, 9, 5.2, Q], [C, STEEL, 0.15, 4, 0.15, 2, 14, -1.5],
+    ];
+  });
+  const bunker = (t) => mesh('bunker' + t, () => {
+    const T = TEAM[t];
+    return [
+      [C, 0x5d6366, 5.6, 1.2, 5.6, 0, 0.6, 0], [C, 0x6f7578, 4.6, 1.8, 4.6, 0, 1.9, 0], [B, T, 3, 1.2, 2.8, 0, 3.2, 0], [B, DARK, 3.2, 0.3, 3, 0, 3.9, 0],
+      [C, DARK, 0.8, 3.2, 0.8, -0.5, 3, 2.4, Q], [C, DARK, 0.8, 3.2, 0.8, 0.5, 3, 2.4, Q], [B, GLASS, 1.2, 0.18, 0.1, 0, 3.4, 1.42],
+    ];
+  });
+  const wall = (t) => mesh('wall' + t, () => {
+    const T = TEAM[t];
+    return [[B, 0x8a8f8f, 5.4, 4.2, 3, 0, 2.1, 0], [B, 0x6d7272, 5.5, 0.6, 3.3, 0, 0.3, 0], [B, T, 5.45, 0.5, 3.05, 0, 3.6, 0],
+      [B, 0x9a9f9f, 1.2, 0.8, 3, -1.9, 4.6, 0], [B, 0x9a9f9f, 1.2, 0.8, 3, 1.9, 4.6, 0], [B, DARK, 0.8, 1.2, 0.1, 0, 2, 1.52]];
+  });
+  // Shield generator: a pylon ring around a glowing core. The dome itself is drawn by the game.
+  const shield = (t) => mesh('shield' + t, () => {
+    const T = TEAM[t];
+    const p = [[C, 0x666d70, 8, 0.8, 8, 0, 0.4, 0], [C, DARK, 4.4, 2.2, 4.4, 0, 1.9, 0], [C, 0x9fe8ff, 2.4, 5, 2.4, 0, 5, 0], [C, STEEL, 3, 0.5, 3, 0, 7.6, 0], [C, T, 3.4, 0.8, 3.4, 0, 3.2, 0]];
+    for (let i = 0; i < 4; i++) { const a = (i / 4) * Math.PI * 2 + 0.4; p.push([B, STEEL, 0.7, 7, 0.7, Math.cos(a) * 3.2, 3.5, Math.sin(a) * 3.2], [B, 0x9fe8ff, 0.8, 0.6, 0.8, Math.cos(a) * 3.2, 7.2, Math.sin(a) * 3.2]); }
+    return p;
+  });
+  // Long-range cannon: a huge barrel on a turntable.
+  const cannon = (t) => mesh('cannon' + t, () => {
+    const T = TEAM[t], Td = shade(T, 0.7);
+    return [
+      [C, 0x666d70, 8.4, 1, 8.4, 0, 0.5, 0], [C, DARK, 6.4, 2, 6.4, 0, 2, 0], [B, T, 4.6, 4, 5.4, 0, 5, -0.6], [B, Td, 4.8, 0.6, 5.6, 0, 7.2, -0.6],
+      [C, STEEL, 1.4, 11, 1.4, 0, 8.2, 4.2, 1.15], [C, DARK, 1.9, 1.8, 1.9, 0, 6.4, 1.5, 1.15], [C, DARK, 1.8, 1.2, 1.8, 0, 10.4, 9, 1.15], [B, YELLOW, 1.4, 1, 1.4, 2.6, 4, -2.8],
+    ];
+  });
+  const bridge = (len, width) => mesh('bridge' + len + '_' + width, () => [
+    [B, 0x4b4744, width, 0.7, len, 0, 0.35, 0], [B, 0x2e2b29, 0.6, 1.4, len, -width / 2 + 0.3, 1, 0], [B, 0x2e2b29, 0.6, 1.4, len, width / 2 - 0.3, 1, 0],
+    [B, 0x5a5550, width + 1.6, 1.2, 2, 0, 0.3, -len / 2], [B, 0x5a5550, width + 1.6, 1.2, 2, 0, 0.3, len / 2],
+  ]);
+
   const walker = () => mesh('walker', () => {
     const p = [[B, TEAM[1], 18, 11, 11, 0, 21.5, 0], [B, DARK, 7, 5, 6, 0, 29.5, 1], [B, LIGHT, 4, 1, 0.4, 0, 30, 4.1]];
     for (const s of [-1, 1]) {
@@ -205,6 +278,13 @@ const Models = (() => {
   // ---------- Terrain ----------
   const stone = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
   const waterMat = new THREE.MeshStandardMaterial({ color: lin(0x2d7c94), roughness: 0.06, metalness: 0.15, transparent: true, opacity: 0.9 });
+  const lavaMat = new THREE.MeshStandardMaterial({ color: lin(0x3a0a00), emissive: lin(0xff5a10), emissiveIntensity: 1.6, roughness: 0.7 });
+  const iceMat = new THREE.MeshStandardMaterial({ color: lin(0xbfe3f2), roughness: 0.12, metalness: 0.1, transparent: true, opacity: 0.92 });
+  const crustMat = new THREE.MeshStandardMaterial({ color: lin(0x1c1715), roughness: 1 });
+  const snowMat = new THREE.MeshStandardMaterial({ color: lin(0xdfe8ee), roughness: 0.9 });
+  // The look of rocks and trees changes with the mission: grassland, volcanic or snow.
+  let theme = 'meadow';
+  const ROCK_LOOK = { meadow: [ROCK, 0x56683d], volcanic: [0x3a3532, 0x5a2a1a], snow: [0x7a7f85, 0xf2f6f8] };
   const mudMat = new THREE.MeshStandardMaterial({ color: lin(0x6b5f48), roughness: 1 });
   const poolGeo = new THREE.CircleGeometry(1, 32);
   // A rough boulder: a subdivided solid pushed around, flat shaded, darker low down and mossy on top.
@@ -216,8 +296,9 @@ const Models = (() => {
       const s = 1 + 0.26 * Math.sin(x * 3.1 + seed) * Math.cos(z * 2.7 + seed * 1.3) + 0.14 * Math.sin(y * 4.3 + seed * 0.7);
       p.setXYZ(i, x * s, y * s * tall, z * s);
       const h = Math.max(-1, Math.min(1, y / radius));
-      c.setHex(ROCK).multiplyScalar(0.5 + 0.35 * (h + 1) * 0.5);
-      if (h > 0.45) c.lerp(new THREE.Color(0x56683d), 0.35 * (h - 0.4));
+      const [base, top] = ROCK_LOOK[theme];
+      c.setHex(base).multiplyScalar(0.5 + 0.35 * (h + 1) * 0.5);
+      if (h > 0.45) c.lerp(new THREE.Color(top), (theme === 'snow' ? 1.6 : 0.35) * (h - 0.4));
       c.convertSRGBToLinear();
       col.push(c.r, c.g, c.b);
     }
@@ -225,15 +306,23 @@ const Models = (() => {
     g.computeVertexNormals();
     return g;
   }
+  const rockCache = {};
   function chunk(radius, tall, seed) {
-    const m = new THREE.Mesh(boulder(radius, tall, seed), stone);
+    const key = theme + radius + '_' + tall + '_' + seed;
+    if (!rockCache[key]) rockCache[key] = boulder(radius, tall, seed);
+    const m = new THREE.Mesh(rockCache[key], stone);
     m.position.y = radius * 0.5 * tall;
     m.rotation.y = seed * 2.3;
     m.castShadow = m.receiveShadow = true;
     return m;
   }
-  const tree = (v) => mesh('tree' + v, () => {
-    const g = [[0x2b5a34, 0x336b3c, 0x3b7a45], [0x2f5d30, 0x3a6d37, 0x4a8040], [0x254f3a, 0x2e6046, 0x38714f]][v];
+  // Snowy pines in the snow, burnt stumps in the volcanic canyon.
+  const tree = (v) => theme === 'volcanic' ? mesh('deadtree' + v, () => [
+    [C, 0x2a2420, 0.7, 4.5 + v, 0.7, 0, 2.2 + v / 2, 0], [C, 0x2a2420, 0.25, 2.2, 0.25, 0.6, 3.6, 0, 0, -0.8], [C, 0x2a2420, 0.2, 1.8, 0.2, -0.5, 4.2, 0.2, 0.3, 0.9],
+    [C, 0xff6a20, 0.75, 0.15, 0.75, 0, 0.1, 0],
+  ]) : mesh(theme + 'tree' + v, () => {
+    const g = theme === 'snow' ? [[0x2c4a3a, 0xe8eef2, 0xf4f8fa], [0x2a4636, 0xdfe8ec, 0xf4f8fa], [0x31503f, 0xe4ecf0, 0xffffff]][v]
+      : [[0x2b5a34, 0x336b3c, 0x3b7a45], [0x2f5d30, 0x3a6d37, 0x4a8040], [0x254f3a, 0x2e6046, 0x38714f]][v];
     return [
       [C, 0x5a4632, 0.7, 2.6, 0.7, 0, 1.3, 0], [K, g[0], 3.4, 2.8, 3.4, 0, 3.1, 0], [K, g[1], 2.7, 2.3, 2.7, 0, 4.7, 0], [K, g[2], 1.8, 1.9, 1.8, 0, 6.0, 0],
     ];
@@ -244,6 +333,16 @@ const Models = (() => {
     [C, 0x6a4a32, 0.08, 1.6, 0.08, -1.6, 4.6, 0], [C, 0x6a4a32, 0.08, 1.2, 0.08, -0.9, 4.4, 0.1],
   ]);
   function terrain(o) {
+    if (o.kind === 'lava' || o.kind === 'ice') {
+      const g = new THREE.Group();
+      const rim = new THREE.Mesh(poolGeo, o.kind === 'lava' ? crustMat : snowMat);
+      rim.rotation.x = -Q; rim.scale.setScalar(o.r + 1.8); rim.position.y = 0.04;
+      const pool = new THREE.Mesh(poolGeo, o.kind === 'lava' ? lavaMat : iceMat);
+      pool.rotation.x = -Q; pool.scale.setScalar(o.r + 0.4); pool.position.y = 0.1;
+      pool.receiveShadow = true;
+      g.add(rim, pool);
+      return g;
+    }
     if (o.kind === 'water') {
       const g = new THREE.Group();
       const mud = new THREE.Mesh(poolGeo, mudMat);
@@ -259,5 +358,6 @@ const Models = (() => {
     return chunk(o.r, o.kind === 'ridge' ? 1.9 : 1, o.x * 0.13 + o.z * 0.07);
   }
 
-  return { bot, rocket, tank, gunship, artillery, commander, builder, reclaimer, medic, factory, mex, nano, silo, turret, walker, terrain, fromArrays };
+  return { bot, rocket, tank, gunship, artillery, commander, builder, reclaimer, medic, factory, mex, nano, silo, turret, walker, terrain, fromArrays,
+    strider, flak, hover, juggernaut, bunker, wall, shield, cannon, bridge, lavaMat, setTheme(t) { theme = t; } };
 })();

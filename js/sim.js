@@ -17,6 +17,12 @@ const Sim = (() => {
     reclaimer: { cost: 40,  hp: 60,  speed: 7,   r: 1.3, worker: true },
     // A rare healer. It mends friendly units near it, so killing the enemy's pays a bounty.
     medic:     { cost: 60,  hp: 70,  speed: 7.5, r: 1.2, worker: true, heal: 12, healRange: 16 },
+    // Mission units. A strider climbs straight over rocks and ridges; flak shreds aircraft; a hover tank skims across water and ice.
+    strider:   { cost: 45,  hp: 55,  speed: 9,   range: 24, dmg: 6,  cool: 0.7, r: 1.3, shot: 46, climb: true },
+    flak:      { cost: 50,  hp: 75,  speed: 5.5, range: 30, dmg: 3,  airDmg: 16, cool: 0.6, r: 1.5, shot: 60, aa: true },
+    hover:     { cost: 70,  hp: 110, speed: 9.5, range: 26, dmg: 12, cool: 1.5, r: 2.2, shot: 46, splash: 2, hover: true },
+    // The red boss in Fortress Kessel: a giant walker that sweeps a fan of heavy bolts. Killing it pays a bounty.
+    juggernaut: { cost: 800, hp: 2000, speed: 2.6, range: 34, dmg: 22, cool: 1.6, r: 4.2, shot: 50, splash: 2.5, fan: 3, boss: true },
   };
   const BUILDINGS = {
     factory: { hp: 600,  r: 6 },
@@ -24,6 +30,11 @@ const Sim = (() => {
     silo:    { hp: 600,  r: 3.5 },
     turret:  { hp: 260,  r: 2, range: 33, dmg: 10, cool: 0.9, shot: 41 },
     nano:    { hp: 220,  r: 1.5 },
+    // Mission buildings.
+    bunker:  { hp: 460,  r: 2.6, range: 32, dmg: 16, cool: 1.2, shot: 41 },
+    wall:    { hp: 160,  r: 2.7 },
+    shield:  { hp: 650,  r: 3.5, dome: 46 },
+    cannon:  { hp: 700,  r: 3.4, first: 45, every: 26, flight: 3, radius: 8, dmg: 90, buildingDmg: 120 },
   };
   // The player drives an ordinary unit: same armor, speed and weapon. The only extra is a short dodge.
   const PLAYER = { dodgeBoost: 2.8, dodgeTime: 0.22, dodgeCool: 2.2, shield: 1, switchTime: 1.4, swapCool: 1 };
@@ -43,58 +54,160 @@ const Sim = (() => {
   // Where each factory's construction turrets stand, relative to the factory.
   const NANO_SLOTS = [[-9, 3], [9, 3], [-9, -5], [9, -5]];
 
-  const ROCKS = [[-8, 20, 2.2], [14, -4, 1.7], [-30, -22, 3.2], [8, -62, 2.6], [34, 28, 3], [-36, 62, 2],
-    [-4, 76, 1.8], [40, -70, 3.4], [-20, 118, 2.8], [24, -118, 2.8], [30, 110, 2], [-24, -98, 2]]
-    .map(([x, z, r]) => ({ x, z, r, kind: 'rock' }));
+  const BUILD_ORDER = ['bot', 'bot', 'rocket', 'bot', 'tank', 'bot', 'gunship', 'rocket', 'artillery'];
 
-  // Terrain. Everything blocks ground movement; everything except water also blocks direct fire.
-  const OBSTACLES = ROCKS.slice();
-  const add = (kind, x, z, r) => OBSTACLES.push({ x, z, r, kind });
+  // ---------- Maps ----------
+  // Terrain. Everything blocks ground movement. Flat things (water, lava pools, frozen lakes) do not block fire.
   // Units steer around whole groups (a ridge, a copse) so they cannot snag between the pieces.
-  const ZONES = ROCKS.slice();
-  const zone = (x, z, r) => ZONES.push({ x, z, r });
-  for (const side of [1, -1]) {
-    for (const [x, z] of [[18, 22], [-32, 72]]) { zone(x, side * z, 7.3); for (const dx of [-4.5, 0, 4.5]) add('ridge', x + dx, side * z, 2.8); }
-    for (const [x, z] of [[22, 85], [-45, 28]]) { zone(x, side * z, 7); add('water', x, side * z, 7); }
-    for (const [x, z] of [[-10, 60], [8, 68]]) { zone(x, side * z, 4); for (const dx of [-2, 2]) add('ruin', x + dx, side * z, 2); }
-    for (const [x, z] of [[-12, 102], [15, 140], [46, 52]]) {
-      zone(x, side * z, 5.6);
-      for (const [dx, dz] of [[0, 0], [4, 2], [-3, 3], [2, -4], [-4, -2]]) add('tree', x + dx, side * z + dz, 1.1);
-    }
+  const FLAT = { water: true, lava: true, ice: true };
+  function makeMap() {
+    const m = { obstacles: [], zones: [], spots: [] };
+    m.add = (kind, x, z, r) => m.obstacles.push(FLAT[kind] ? { x, z, r, kind, flat: true } : { x, z, r, kind });
+    m.zone = (x, z, r, flat = false) => m.zones.push(flat ? { x, z, r, flat } : { x, z, r });
+    m.rocks = (list) => { for (const [x, z, r] of list) { const o = { x, z, r, kind: 'rock' }; m.obstacles.push(o); m.zones.push(o); } };
+    m.ridge = (x, z, n = 3) => { m.zone(x, z, 2.8 + (n - 1) * 2.25); for (let i = 0; i < n; i++) m.add('ridge', x + (i - (n - 1) / 2) * 4.5, z, 2.8); };
+    m.pool = (kind, x, z, r) => { m.zone(x, z, r, true); m.add(kind, x, z, r); };
+    m.ruins = (x, z) => { m.zone(x, z, 4); for (const dx of [-2, 2]) m.add('ruin', x + dx, z, 2); };
+    m.grove = (x, z) => { m.zone(x, z, 5.6); for (const [dx, dz] of [[0, 0], [4, 2], [-3, 3], [2, -4], [-4, -2]]) m.add('tree', x + dx, z + dz, 1.1); };
+    m.spot = (x, z, home = null, rich = 1) => m.spots.push(rich > 1 ? { x, z, home, rich } : { x, z, home });
+    return m;
   }
-  const COVER = OBSTACLES.filter((o) => o.kind !== 'water');
+  // The standard base: three factories, three turrets and a silo.
+  function standardBase(team, list) {
+    const side = team === 0 ? 1 : -1;
+    for (const x of [-30, 0, 30]) list.push([team, 'factory', x, side * 185]);
+    for (const [x, z] of [[-24, 130], [24, 130], [0, 158]]) list.push([team, 'turret', x, side * z]);
+    list.push([team, 'silo', 46, side * 168]);
+  }
+
+  // Mission 1. Rolling grassland with ridges, ponds, ruins and woods. The red side is weaker here than in the other missions.
+  const FRONTLINE = (() => {
+    const m = makeMap();
+    m.rocks([[-8, 20, 2.2], [14, -4, 1.7], [-30, -22, 3.2], [8, -62, 2.6], [34, 28, 3], [-36, 62, 2],
+      [-4, 76, 1.8], [40, -70, 3.4], [-20, 118, 2.8], [24, -118, 2.8], [30, 110, 2], [-24, -98, 2]]);
+    for (const side of [1, -1]) {
+      for (const [x, z] of [[18, 22], [-32, 72]]) m.ridge(x, side * z);
+      for (const [x, z] of [[22, 85], [-45, 28]]) { m.zone(x, side * z, 7); m.add('water', x, side * z, 7); }
+      for (const [x, z] of [[-10, 60], [8, 68]]) m.ruins(x, side * z);
+      for (const [x, z] of [[-12, 102], [15, 140], [46, 52]]) m.grove(x, side * z);
+    }
+    // Metal spots. The six nearest each base start with extractors on them.
+    for (const side of [1, -1]) for (const x of [-42, -25, -8, 8, 25, 42]) m.spot(x, side * 207, side > 0 ? 0 : 1);
+    for (const [x, z] of [[-38, 0], [0, 0], [38, 0], [-20, 45], [20, 45], [-20, -45], [20, -45], [-40, 95], [40, 95], [-40, -95], [40, -95]]) m.spot(x, z);
+    const layout = [];
+    standardBase(0, layout); standardBase(1, layout);
+    return Object.assign(m, {
+      id: 'frontline', name: 'Frontline', theme: 'meadow', rating: 1, bounds: { x: 55, z: 215 }, layout,
+      brief: 'Open grassland. Learn the ropes, take the metal and push them back.',
+      objective: 'Destroy every red factory and base extractor.',
+      orders: [BUILD_ORDER, BUILD_ORDER],
+      difficulty: { easy: { income: 0.62, army: -8 }, medium: { income: 0.8, army: -4 }, hard: { income: 0.95, army: -1 } },
+      par: 480, challenge: { text: 'Get a 5-kill streak', met: (w) => w.stats.bestStreak >= 5 },
+    });
+  })();
+
+  // Mission 2. A volcanic canyon cut in half by a lava river with three crossings. Hot vents pay triple metal.
+  // Red holds a forward factory just past the river and bunkers at its bridges.
+  const RIFT = (() => {
+    const m = makeMap();
+    m.river = { band: 6.5, amp: 5, freq: 0.07, damage: 30,
+      crossings: [{ x: -36, hw: 7, kind: 'bridge' }, { x: 0, hw: 8, kind: 'ford' }, { x: 36, hw: 7, kind: 'bridge' }] };
+    m.rocks([[-14, 36, 2.6], [20, -40, 2.4], [-46, 70, 3], [44, -64, 3.2], [8, 96, 2.2], [-10, -104, 2.4], [30, 150, 2.6], [-32, -150, 2.6]]);
+    for (const side of [1, -1]) {
+      for (const [x, z] of [[-18, 20], [18, 20]]) m.ridge(x, side * z, 2); // walls of rock between the crossings
+      for (const [x, z] of [[-50, 40], [50, 110], [-50, 135]]) m.ridge(x, side * z, 2);
+      for (const [x, z] of [[24, 72], [-24, 110]]) m.pool('lava', x, side * z, 6);
+      m.ruins(32, side * 52);
+    }
+    for (const side of [1, -1]) for (const x of [-42, -25, -8, 8, 25, 42]) m.spot(x, side * 207, side > 0 ? 0 : 1);
+    for (const [x, z] of [[-20, 45], [20, 45], [-20, -45], [20, -45], [-40, 95], [40, 95], [-40, -95], [40, -95], [0, 140], [0, -140]]) m.spot(x, z);
+    m.spot(0, 24, null, 3); m.spot(0, -24, null, 3); // geothermal vents, right at the ford
+    const layout = [];
+    standardBase(0, layout); standardBase(1, layout);
+    layout.push([1, 'factory', 0, -78, { forward: true }], [1, 'bunker', -30, -22], [1, 'bunker', 30, -22]);
+    const order = ['bot', 'strider', 'rocket', 'bot', 'flak', 'tank', 'strider', 'bot', 'gunship', 'rocket', 'artillery'];
+    return Object.assign(m, {
+      id: 'rift', name: 'Magma Rift', theme: 'volcanic', rating: 2, bounds: { x: 55, z: 215 }, layout,
+      brief: 'A lava river splits the canyon. Fight over the bridges and the hot vents.',
+      objective: 'Cross the lava, knock out their forward factory, then finish the base.',
+      orders: [order, order],
+      difficulty: { easy: { income: 0.82, army: -6 }, medium: { income: 0.92, army: -2 }, hard: { income: 1.02, army: 1 } },
+      par: 600, challenge: { text: 'Destroy the forward factory yourself', met: (w) => !!w.stats.forward },
+    });
+  })();
+
+  // Mission 3. A frozen siege. Red sits in a walled fortress under a shield dome with a long-range cannon,
+  // and sends out a Juggernaut every few minutes. Blue starts with only three extractors.
+  const KESSEL = (() => {
+    const m = makeMap();
+    for (const [x, z, r] of [[-35, 20, 10], [40, -10, 9], [0, 70, 8], [-45, -62, 8], [45, 95, 9], [-48, 140, 7]]) m.pool('ice', x, z, r);
+    m.rocks([[-10, 30, 2.4], [22, 38, 2.6], [-58, 10, 3], [60, 40, 3], [12, -40, 2.2], [-22, -44, 2.6], [58, -70, 2.8], [-60, -96, 2.6]]);
+    for (const [x, z] of [[20, 110], [-25, 95], [60, 150], [-62, 60], [62, -40], [-30, -90], [30, -95]]) m.grove(x, z);
+    for (const [x, z] of [[-30, 55], [30, -55]]) m.ridge(x, z, 3);
+    for (const x of [-20, 0, 20]) m.spot(x, 207, 0);
+    for (const x of [-42, -25, -8, 8, 25, 42]) m.spot(x, -207, 1);
+    for (const [x, z] of [[-45, 190], [45, 190], [-48, 160], [48, 160], [-50, 0], [0, 0], [50, 0], [-25, 45], [25, 45], [-25, -45], [25, -45],
+      [-55, 95], [55, 95], [-56, -88], [56, -88]]) m.spot(x, z);
+    const layout = [];
+    standardBase(0, layout);
+    for (const x of [-30, 0, 30]) layout.push([1, 'factory', x, -185]);
+    for (const x of [-48, -20, 48]) layout.push([1, 'factory', x, -136]);
+    for (const [x, z] of [[-12, -126], [12, -126], [0, -162]]) layout.push([1, 'turret', x, z]);
+    layout.push([1, 'bunker', -58, -126], [1, 'bunker', 58, -126], [1, 'bunker', 30, -126]);
+    layout.push([1, 'silo', -52, -168], [1, 'shield', 0, -174], [1, 'cannon', 56, -196]);
+    // Two rings of walls with gates: the outer ring has two gates, the inner ring one.
+    for (let x = -68; x <= 68; x += 5.2) {
+      if (!(Math.abs(Math.abs(x) - 36) < 5)) layout.push([1, 'wall', x, -116]);
+      if (Math.abs(x) > 7) layout.push([1, 'wall', x, -150]);
+    }
+    const blue = ['bot', 'hover', 'bot', 'rocket', 'hover', 'tank', 'bot', 'gunship', 'rocket', 'artillery'];
+    const red = ['bot', 'bot', 'rocket', 'bot', 'tank', 'flak', 'bot', 'gunship', 'rocket', 'artillery'];
+    return Object.assign(m, {
+      id: 'kessel', name: 'Fortress Kessel', theme: 'snow', rating: 3, bounds: { x: 70, z: 215 }, layout,
+      brief: 'A frozen siege. Walls, a shield dome, a long-range cannon and the Juggernaut.',
+      objective: 'Break the shield, breach the walls and level all six factories.',
+      orders: [blue, red], storm: true, boss: { first: 120, every: 180 },
+      difficulty: { easy: { income: 0.62, army: -10 }, medium: { income: 0.78, army: -6 }, hard: { income: 0.9, army: -2 } },
+      par: 720, challenge: { text: 'Destroy a Juggernaut yourself', met: (w) => (w.stats.kills.juggernaut || 0) > 0 },
+    });
+  })();
+  const MISSIONS = { frontline: FRONTLINE, rift: RIFT, kessel: KESSEL };
+  const MISSION_ORDER = ['frontline', 'rift', 'kessel'];
+  // The lava river's centre line, and whether a point is in the lava.
+  const riverZ = (R, x) => R.amp * Math.sin(x * R.freq);
+  const inLava = (R, x, z) => Math.abs(z - riverZ(R, x)) < R.band && !R.crossings.some((c) => Math.abs(x - c.x) < c.hw);
   // Is there a clear line for direct fire from a to b?
-  function clearShot(a, b) {
+  function clearShotOver(list, a, b) {
     const dx = b.x - a.x, dz = b.z - a.z, len2 = dx * dx + dz * dz || 1;
-    return !OBSTACLES.some((o) => {
-      if (o.kind === 'water') return false;
+    return !list.some((o) => {
+      if (o.flat) return false;
       const f = Math.max(0, Math.min(1, ((o.x - a.x) * dx + (o.z - a.z) * dz) / len2));
       return (a.x + dx * f - o.x) ** 2 + (a.z + dz * f - o.z) ** 2 < o.r * o.r;
     });
   }
-
-  // Metal spots. The six nearest each base start with extractors on them.
-  const SPOTS = [];
-  for (const side of [1, -1]) for (const x of [-42, -25, -8, 8, 25, 42]) SPOTS.push({ x, z: side * 207, home: side > 0 ? 0 : 1 });
-  for (const [x, z] of [[-38, 0], [0, 0], [38, 0], [-20, 45], [20, 45], [-20, -45], [20, -45], [-40, 95], [40, 95], [-40, -95], [40, -95]]) {
-    SPOTS.push({ x, z, home: null });
-  }
+  // Mission 1's terrain, kept under the old names for the tests.
+  const OBSTACLES = FRONTLINE.obstacles, SPOTS = FRONTLINE.spots;
 
   const MUZZLE = {
     bot: { y: 1.55, fwd: 1.5, side: 0.9, alt: true }, rocket: { y: 2.5, fwd: 1.4, side: 0.75, alt: true },
     tank: { y: 2.75, fwd: 5.8, side: 0 }, gunship: { y: 5.9, fwd: 2.9, side: 1.5, alt: true },
     artillery: { y: 5.8, fwd: 4.1, side: 0 }, commander: { y: 5, fwd: 3.9, side: 3.4 }, turret: { y: 3.6, fwd: 4.4, side: 0 }, laser: { y: 5, fwd: 3, side: -3.4 },
+    strider: { y: 2.3, fwd: 1.5, side: 0.55, alt: true }, flak: { y: 3, fwd: 1.9, side: 0.55, alt: true }, hover: { y: 2.1, fwd: 3.6, side: 0 },
+    juggernaut: { y: 9, fwd: 5.5, side: 3, alt: true }, bunker: { y: 3, fwd: 4, side: 0 }, cannon: { y: 11, fwd: 7, side: 0 },
   };
-  const MEDIC_BOUNTY = 50, MEDIC_EVERY = 15, MEDIC_MAX = 1;
+  // How much wider than the target your own shots count as hitting (others get 0.3).
+  const PLAYER_PAD = { commander: 2, laser: 1.4, tank: 1.2 };
+  const MEDIC_BOUNTY = 50, MEDIC_EVERY = 15, MEDIC_MAX = 1, BOSS_BOUNTY = 150;
   // Nuclear silos: one per base. Each charges once the battle is under way; the strike lands after a visible warning.
-  const NUKE = { start: 60, charge: 150, flight: 5.5, kill: 11, radius: 19, unitDmg: 220, buildingDmg: 450, autoLaunch: 20 };
+  const NUKE = { perKill: 0.01, start: 60, charge: 150, flight: 5.5, kill: 11, radius: 19, unitDmg: 220, buildingDmg: 450, autoLaunch: 20 };
   // Score: what you destroyed (by metal value), a bonus for winning fast, times the difficulty.
-  const SCORE = { building: { factory: 400, mex: 120, turret: 200, nano: 80, silo: 350 }, medic: 100, streak: 25, win: 1500, speed: 2,
+  const SCORE = { building: { factory: 400, mex: 120, turret: 200, nano: 80, silo: 350, bunker: 260, wall: 30, shield: 500, cannon: 450 }, medic: 100, streak: 25, win: 1500, speed: 2,
     mult: { easy: 0.6, medium: 1, hard: 1.6 } };
   // How far a direct-fire shot flies, as a multiple of its weapon's range (was 1.2; 50% farther = 1.8). Artillery lands where aimed.
   const SHOT_REACH = 1.8;
+  // Shots that fly above cover rather than into it.
+  const OVER = { gunship: true, laser: true, commander: true, juggernaut: true, flak: true, strider: true };
   const OVERTIME = 600; // seconds, after which buildings take double damage so a deadlock ends
-  const BUILD_ORDER = ['bot', 'bot', 'rocket', 'bot', 'tank', 'bot', 'gunship', 'rocket', 'artillery'];
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
   const dirOf = (team) => (team === 0 ? -1 : 1); // which way the team advances
@@ -115,38 +228,42 @@ const Sim = (() => {
     return { total: Math.round(base * mult), parts, mult, accuracy: S.shots ? S.hits / S.shots : 0 };
   }
 
-  function create({ cap = ECONOMY.armyMax, seed = Date.now(), difficulty = 'medium', friendlyFire = false } = {}) {
-    // With friendly fire on, shots and blasts hurt everyone except the unit that fired them.
+  function create({ cap = ECONOMY.armyMax, seed = Date.now(), difficulty = 'medium', friendlyFire = false, mission = 'frontline' } = {}) {
+    const M = MISSIONS[mission] || FRONTLINE; // unknown missions play as Frontline
+    const BOUNDS = M.bounds, OBSTACLES = M.obstacles, ZONES = M.zones, R = M.river;
+    const SOLID = OBSTACLES.filter((o) => !o.flat), FLATS = OBSTACLES.filter((o) => o.flat);
+    const COVER = SOLID; // what stops a direct-fire shot
+    const clearShot = (a, b) => clearShotOver(OBSTACLES, a, b);
+    const laneMax = BOUNDS.x - 9;
+    // With friendly fire on, shots and blasts hurt everyone except the unit that fired them, and never a side's own walls.
     const ff = !!friendlyFire;
-    const canHit = (shot, e) => (ff ? e.id !== shot.owner : e.team !== shot.team);
-    const mode = DIFFICULTY[difficulty] || DIFFICULTY.medium; // unknown names play as Medium
+    const canHit = (shot, e) => (ff ? e.id !== shot.owner && !(e.kind === 'wall' && e.team === shot.team) : e.team !== shot.team);
+    if (!M.difficulty[difficulty]) difficulty = 'medium'; // unknown names play as Medium
+    const mode = M.difficulty[difficulty];
     let s = seed % 2147483647 || 1;
     const rnd = () => (s = (s * 48271) % 2147483647) / 2147483647;
     let nextId = 1;
-    const w = { friendlyFire: ff, units: [], buildings: [], shots: [], wrecks: [], events: [], nukes: [], time: 0, over: null, cap, deaths: 0, kills: 0, difficulty,
+    const w = { friendlyFire: ff, units: [], buildings: [], shots: [], wrecks: [], events: [], nukes: [], strikes: [], time: 0, over: null, cap, deaths: 0, kills: 0, difficulty,
+      mission: M.id, map: M, bounds: BOUNDS, storm: 0, nextBoss: M.boss ? M.boss.first : Infinity,
       stats: { kills: {}, killValue: 0, buildings: 0, medics: 0, shots: 0, hits: 0, damage: 0, streak: 0, bestStreak: 0, nukeKills: 0, commanderTime: 0 } };
-    w.spots = SPOTS.map((p) => ({ x: p.x, z: p.z, home: p.home, mex: null }));
+    w.spots = M.spots.map((p) => ({ x: p.x, z: p.z, home: p.home, rich: p.rich || 1, mex: null }));
     w.teams = [0, 1].map(() => ({ nuke: 0, nukeReady: false, readyAt: 0, metal: ECONOMY.start, income: 0, bonus: 1, power: 0, spend: 0, reclaimed: 0, order: 0, rallied: false }));
 
     function addBuilding(team, kind, x, z, done = true) {
       const t = BUILDINGS[kind];
       const b = { id: nextId++, team, kind, x, z, r: t.r, hp: done ? t.hp : t.hp * 0.25, max: t.hp, progress: done ? 1 : 0,
         cool: rnd(), job: null, working: null, heading: team === 0 ? Math.PI : 0 };
+      if (kind === 'cannon') b.cool = t.first;
       w.buildings.push(b);
       return b;
     }
-    for (const team of [0, 1]) {
-      const side = team === 0 ? 1 : -1;
-      for (const x of [-30, 0, 30]) addBuilding(team, 'factory', x, side * 185);
-      for (const [x, z] of [[-24, 130], [24, 130], [0, 158]]) addBuilding(team, 'turret', x, side * z);
-      addBuilding(team, 'silo', 46, side * 168);
-    }
+    for (const [team, kind, x, z, opts] of M.layout) Object.assign(addBuilding(team, kind, x, z), opts);
     for (const spot of w.spots) if (spot.home !== null) spot.mex = addBuilding(spot.home, 'mex', spot.x, spot.z);
 
     function addUnit(team, type, x, z) {
       const t = TYPES[type];
-      const u = { id: nextId++, team, type, x, z, r: t.r, hp: t.hp, max: t.hp, cool: rnd() * (t.cool || 1), air: !!t.air,
-        lane: clamp(x + (rnd() - 0.5) * 20, -46, 46), heading: team === 0 ? Math.PI : 0, target: null, working: null };
+      const u = { id: nextId++, team, type, x, z, r: t.r, hp: t.hp, max: t.hp, cool: rnd() * (t.cool || 1), air: !!t.air, hover: !!t.hover, climb: !!t.climb,
+        lane: clamp(x + (rnd() - 0.5) * 20, -laneMax, laneMax), heading: team === 0 ? Math.PI : 0, target: null, working: null };
       w.units.push(u);
       return u;
     }
@@ -170,6 +287,9 @@ const Sim = (() => {
     const armyLimit = w.armyLimit = (team) => Math.max(8, Math.min(w.cap, Math.round(ECONOMY.armyBase + ECONOMY.armyPerMex * count(team, 'mex')))
       + (team === 1 ? mode.army : 0));
     const armySize = w.armySize = (team) => w.units.filter((u) => u.team === team && !TYPES[u.type].worker).length;
+    // What each side started with, so the comeback rally knows when a base is hurt.
+    for (const T of w.teams) T.factories0 = count(w.teams.indexOf(T), 'factory');
+    for (const T of w.teams) T.homeMex0 = w.homeMex(w.teams.indexOf(T));
 
     function muzzleAt(from, kind, heading) {
       const m = MUZZLE[kind];
@@ -183,7 +303,7 @@ const Sim = (() => {
       if (opts.at) heading = Math.atan2(opts.at.x - m.x, opts.at.z - m.z); // off-centre guns aim from the barrel
       const shot = { team, owner: from.id, x: m.x, z: m.z, ox: m.x, oz: m.z, y: m.y, y0: m.y, range: opts.range,
         vx: Math.sin(heading) * opts.speed, vz: Math.cos(heading) * opts.speed,
-        dmg: opts.dmg, splash: opts.splash || 0, kind: opts.kind, mine: !!opts.mine, over: opts.kind === 'gunship' || opts.kind === 'laser' || opts.kind === 'commander', pierce: !!opts.pierce,
+        dmg: opts.dmg, splash: opts.splash || 0, kind: opts.kind, mine: !!opts.mine, over: OVER[opts.kind] || false, pierce: !!opts.pierce, airDmg: opts.airDmg || 0,
         life: (opts.range * SHOT_REACH) / opts.speed };
       w.shots.push(shot);
       if (shot.mine) w.stats.shots++;
@@ -212,12 +332,13 @@ const Sim = (() => {
 
     // Nearest living enemy of `team` within range of a point.
     // `ok` can reject targets, for example ones with terrain in the way. It is only tested on candidates that beat the best so far.
-    function nearest(team, from, range, ok) {
+    function nearest(team, from, range, ok, weight) {
       let best = null, bd = range * range;
       for (const u of w.units) {
         if (u.team === team || u.hp <= 0) continue;
-        // Medics are priority targets, so they count as closer than they are.
-        const d = dist2(u, from) * (u.type === 'medic' ? 0.4 : 1);
+        // Medics are priority targets, so they count as closer than they are. Flak counts aircraft as closer still.
+        const d = dist2(u, from) * (u.type === 'medic' ? 0.4 : 1) * (weight ? weight(u) : 1);
+        if (d > range * range) continue;
         if (d < bd && (!ok || ok(u))) { bd = d; best = u; }
       }
       for (const b of w.buildings) {
@@ -239,6 +360,7 @@ const Sim = (() => {
     function steer(u, a, reach = Infinity) {
       let first = null, near = Infinity;
       for (const o of ZONES) {
+        if (o.flat ? u.hover : u.climb) continue; // hover tanks skim water and ice; striders climb rock
         const gap = Math.hypot(o.x - u.x, o.z - u.z) - o.r - u.r;
         if (gap > 7 || gap > near || gap > reach) continue;
         const to = Math.atan2(o.x - u.x, o.z - u.z);
@@ -253,9 +375,31 @@ const Sim = (() => {
     }
     w.steer = steer;
     w.clearShot = clearShot;
+    // Ground units cross the lava river only at a bridge or the ford: first walk along the bank to it, then over.
+    function crossing(u, goal) {
+      const rz = riverZ(R, u.x), side = Math.sign(u.z - rz) || 1;
+      const gside = Math.sign(goal.z - riverZ(R, goal.x)) || side;
+      const inBand = Math.abs(u.z - rz) < R.band + 1.5;
+      if (gside === side && !inBand) return goal;
+      let c = R.crossings[0], best = Infinity;
+      for (const k of R.crossings) { const d = Math.abs(u.x - k.x) + Math.abs(goal.x - k.x) * 0.5; if (d < best) { best = d; c = k; } }
+      // Each side keeps to its own half of a crossing (blue on the east, red on the west), so columns pass instead of meeting head-on.
+      const cz = riverZ(R, c.x), cx = c.x + (u.team === 0 ? 1 : -1) * c.hw * 0.5;
+      if (inBand && Math.abs(u.x - c.x) < c.hw) return { x: cx, z: cz + gside * (R.band + 5) }; // on the crossing: straight across
+      if (gside === side) return goal;
+      const wait = { x: cx, z: cz + side * (R.band + 4) };
+      const lined = Math.abs(u.x - cx) < Math.max(0.8, c.hw * 0.5 - 1) || Math.hypot(u.x - wait.x, u.z - wait.z) < 3 + u.r;
+      return lined ? { x: cx, z: cz - side * (R.band + 5) } : wait;
+    }
+    w.crossing = (u, goal) => (R && !u.air && !u.hover ? crossing(u, goal) : goal);
+    const slow = (u) => (u.air ? 1 : 1 - 0.18 * w.storm); // snowstorms slow everything on the ground
     function walk(u, goal, dt, speed) {
+      if (R && !u.air && !u.hover) goal = crossing(u, goal);
       let a = Math.atan2(goal.x - u.x, goal.z - u.z);
       if (!u.air) a = steer(u, a, Math.hypot(goal.x - u.x, goal.z - u.z));
+      if (u.stuck > 1.2) a += u.id % 2 ? 1.1 : -1.1; // blocked for a while: sidestep, then try again
+      u.walking = speed;
+      speed *= slow(u);
       u.heading = a;
       u.x = clamp(u.x + Math.sin(a) * speed * dt, -BOUNDS.x, BOUNDS.x);
       u.z = clamp(u.z + Math.cos(a) * speed * dt, -BOUNDS.z, BOUNDS.z);
@@ -266,7 +410,10 @@ const Sim = (() => {
       for (const team of [0, 1]) {
         const T = w.teams[team];
         T.bonus = team === 1 ? mode.income : 1;
-        T.income = (ECONOMY.base + ECONOMY.perMex * count(team, 'mex')) * T.bonus;
+        // Each finished extractor pays perMex; a geothermal vent pays three times that.
+        let mex = 0;
+        for (const p of w.spots) if (p.mex && p.mex.team === team && p.mex.hp > 0 && p.mex.progress >= 1) mex += p.rich;
+        T.income = (ECONOMY.base + ECONOMY.perMex * mex) * T.bonus;
         T.metal = Math.min(600, T.metal + T.income * dt);
         // Reclaim shows as a recent-average rate on the eco panel.
         T.reclaimed *= Math.exp(-dt / 4);
@@ -280,7 +427,8 @@ const Sim = (() => {
       if (mine('reclaimer') < 3 && w.wrecks.length > 3) return 'reclaimer';
       const T = w.teams[team];
       if (mine('medic') < MEDIC_MAX && T.order % MEDIC_EVERY === MEDIC_EVERY - 5 && T.medicOrder !== T.order && armySize(team) > 8) return 'medic';
-      return BUILD_ORDER[w.teams[team].order % BUILD_ORDER.length];
+      const order = M.orders[team];
+      return order[w.teams[team].order % order.length];
     }
 
     const nanosOf = (f) => w.buildings.filter((b) => b.kind === 'nano' && b.factory === f.id && b.hp > 0);
@@ -356,7 +504,7 @@ const Sim = (() => {
         if (T.rallied || count(team, 'factory') === 0) continue;
         const side = team === 0 ? 1 : -1;
         const invaders = w.units.filter((u) => u.team !== team && !TYPES[u.type].worker && u.z * side > 112).length;
-        const hurt = count(team, 'factory') < 3 || w.homeMex(team) < 6;
+        const hurt = count(team, 'factory') < T.factories0 || w.homeMex(team) < T.homeMex0;
         if (invaders < 6 && !hurt) continue;
         T.rallied = true;
         addUnit(team, 'commander', 0, side * 168).lane = 0;
@@ -495,9 +643,12 @@ const Sim = (() => {
         }
       }
       // Direct-fire units pick the nearest enemy they can actually see; aircraft, artillery and commanders shoot over terrain.
-      const overTerrain = t.air || t.lob || u.type === 'commander';
+      // Tall walkers (commander, Juggernaut) and climbing striders see over it too.
+      const overTerrain = t.air || t.lob || u.type === 'commander' || t.boss || t.climb;
       // The commander watches a wide area and walks out to meet any fight; others only notice what is close.
-      const target = nearest(u.team, u, u.type === 'commander' ? 110 : t.range + 8, overTerrain ? null : (e) => clearShot(u, e));
+      // Nobody wastes fire on targets under an enemy shield dome from outside it: they walk in instead.
+      const target = nearest(u.team, u, u.type === 'commander' ? 110 : t.range + 8,
+        (e) => !blocked(u.team, u.x, u.z, e.x, e.z) && (overTerrain || clearShot(u, e)), t.aa ? (e) => (e.air ? 0.15 : 1) : null);
       const reach = target ? Math.sqrt(dist2(u, target)) - (target.r || 0) : Infinity;
       const visible = !!target;
       if (visible && reach <= t.range && reach >= (t.minRange || 0)) {
@@ -508,8 +659,11 @@ const Sim = (() => {
           // Half the shots lead the target and half aim straight at it, for a mix of behaviour.
           const aim = rnd() < 0.5 ? at : { x: target.x, z: target.z };
           if (t.lob) lob(u.team, u, aim, t);
-          else shoot(u.team, u, Math.atan2(aim.x - u.x, aim.z - u.z) + (rnd() - 0.5) * 0.04,
-            { speed: t.shot, dmg: t.dmg, range: t.range, kind: u.type, splash: t.splash, at: aim });
+          else if (t.fan) { // the Juggernaut sweeps a fan of bolts across its target
+            const a0 = Math.atan2(aim.x - u.x, aim.z - u.z);
+            for (let i = 0; i < t.fan; i++) shoot(u.team, u, a0 + (i - (t.fan - 1) / 2) * 0.13, { speed: t.shot, dmg: t.dmg, range: t.range, kind: u.type, splash: t.splash });
+          } else shoot(u.team, u, Math.atan2(aim.x - u.x, aim.z - u.z) + (rnd() - 0.5) * 0.04,
+            { speed: t.shot, dmg: t.dmg, range: t.range, kind: u.type, splash: t.splash, at: aim, airDmg: t.airDmg });
           u.cool = t.cool * (0.85 + rnd() * 0.3);
         }
         return;
@@ -523,7 +677,7 @@ const Sim = (() => {
       }
       if (target) goal = target;
       // The commander is a defender: it advances to fight but does not cross midfield.
-      if (u.type === 'commander' && goal.z * dirOf(u.team) > 0) goal = { x: goal.x, z: 0 };
+      if (u.type === 'commander' && goal.z * dirOf(u.team) > 0) goal = { x: goal.x, z: R ? riverZ(R, goal.x) - dirOf(u.team) * (R.band + 6) : 0 };
       if (u.type === 'commander' && dist2(u, goal) < 4) return;
       walk(u, goal, dt, t.speed);
     }
@@ -536,27 +690,51 @@ const Sim = (() => {
         else if (u.type === 'reclaimer') updateReclaimer(u, dt);
         else if (u.type === 'medic') updateMedic(u, dt);
         else updateSoldier(u, dt);
-        if (!u.air) pushOut(u, OBSTACLES);
+        if (!u.air) pushOut(u, u.climb ? FLATS : u.hover ? SOLID : OBSTACLES);
         if (dt > 0) { u.vx = (u.x - wasX) / dt; u.vz = (u.z - wasZ) / dt; }
+        u.fromX = wasX; u.fromZ = wasZ;
       }
-      // Keep units from stacking, then keep them out of buildings. Aircraft fly over.
-      const solid = w.buildings.filter((b) => b.hp > 0);
+      // Lava burns anything on the ground that wades into it, the player included.
+      if (R) for (const u of w.units) {
+        if (u.hp <= 0 || u.air || u.hover || !inLava(R, u.x, u.z)) continue;
+        u.burning = w.time;
+        const loud = !u.controlled || w.time - (u.burnHurt || -9) > 0.6; // the hurt cue once in a while, not every frame
+        if (loud) u.burnHurt = w.time;
+        damage(u, R.damage * dt, false, !loud);
+      }
+      // Keep units from stacking, then keep them out of buildings. Aircraft fly over; a side's own gates open for it.
+      const all = w.buildings.filter((b) => b.hp > 0);
+      const solidFor = [0, 1].map((team) => all.filter((b) => !(b.kind === 'wall' && b.team === team)));
       for (let i = 0; i < w.units.length; i++) {
         const a = w.units[i];
         for (let j = i + 1; j < w.units.length; j++) {
           const b = w.units[j], min = a.r + b.r, dx = b.x - a.x, dz = b.z - a.z, d2 = dx * dx + dz * dz;
           if (a.air !== b.air || d2 >= min * min || d2 < 1e-6) continue;
-          const d = Math.sqrt(d2), push = ((min - d) / d) * 0.5;
-          a.x -= dx * push; a.z -= dz * push; b.x += dx * push; b.z += dz * push;
+          // The unit you drive is never shoved along by its own side's crowd: friendly units step out of your way.
+          // Enemies still block you, but you only take a quarter of the push.
+          const d = Math.sqrt(d2), push = (min - d) / d;
+          let wa = 0.5;
+          if (a.controlled) wa = a.team === b.team ? 0 : 0.25;
+          else if (b.controlled) wa = a.team === b.team ? 1 : 0.75;
+          a.x -= dx * push * wa; a.z -= dz * push * wa; b.x += dx * push * (1 - wa); b.z += dz * push * (1 - wa);
         }
-        if (!a.air) pushOut(a, solid);
+        if (!a.air && a.hp > 0) pushOut(a, solidFor[a.team]);
+      }
+      // Notice a unit that keeps trying to walk but barely gets anywhere once the crowd has pushed it back, so it sidesteps.
+      for (const u of w.units) {
+        if (u.walking && !u.air && dt > 0 && u.fromX !== undefined) {
+          const moved = Math.hypot(u.x - u.fromX, u.z - u.fromZ) / dt;
+          u.stuck = moved < u.walking * 0.25 ? (u.stuck || 0) + dt : Math.max(0, (u.stuck || 0) - dt * 2);
+          if (u.stuck > 2.6) u.stuck = 0;
+        } else u.stuck = 0;
+        u.walking = 0;
       }
     }
 
     function updateTurrets(dt) {
-      const t = BUILDINGS.turret;
       for (const b of w.buildings) {
-        if (b.kind !== 'turret' || b.hp <= 0) continue;
+        if ((b.kind !== 'turret' && b.kind !== 'bunker') || b.hp <= 0) continue;
+        const t = BUILDINGS[b.kind];
         b.cool -= dt;
         const target = nearest(b.team, b, t.range, (e) => clearShot(b, e));
         if (!target) continue;
@@ -564,7 +742,7 @@ const Sim = (() => {
         b.heading = Math.atan2(at.x - b.x, at.z - b.z);
         if (b.cool <= 0) {
           const aim = rnd() < 0.5 ? at : { x: target.x, z: target.z };
-          shoot(b.team, b, Math.atan2(aim.x - b.x, aim.z - b.z), { speed: t.shot, dmg: t.dmg, range: t.range, kind: 'turret', at: aim });
+          shoot(b.team, b, Math.atan2(aim.x - b.x, aim.z - b.z), { speed: t.shot, dmg: t.dmg, range: t.range, kind: b.kind, at: aim });
           b.cool = t.cool;
         }
       }
@@ -576,14 +754,14 @@ const Sim = (() => {
       if (w.wrecks.length > 45) w.wrecks.shift();
     }
 
-    function damage(e, dmg, mine) {
+    function damage(e, dmg, mine, quiet = false) {
       if (e.hp <= 0 || e.shield > 0) return;
       const before = e.hp;
       e.hp -= e.kind && w.overtime ? dmg * 2 : dmg;
       e.hitAt = w.time; // drawn as a brief health bar
       if (mine && e.team === 1) w.stats.damage += Math.min(before, before - e.hp);
       if (e.controlled) {
-        w.events.push({ type: 'hurt' });
+        if (!quiet) w.events.push({ type: 'hurt' });
         if (e.hp <= 0) {
           player.alive = false; player.hp = 0; player.wait = PLAYER.switchTime; w.deaths++;
           w.stats.streak = 0;
@@ -598,6 +776,10 @@ const Sim = (() => {
         S.killValue += e.kind ? SCORE.building[e.kind] || 100 : TYPES[e.type].cost;
         if (e.kind) S.buildings++;
         if (e.type === 'medic') S.medics++;
+        if (e.forward) S.forward = true;
+        // Every kill you make yourself charges your nuke by 1%. Red's nuke keeps its own timing.
+        const T0 = w.teams[0];
+        if (!T0.nukeReady && w.buildings.some((b) => b.team === 0 && b.kind === 'silo' && b.hp > 0)) T0.nuke = Math.min(1, T0.nuke + NUKE.perKill);
         S.streak++;
         S.bestStreak = Math.max(S.bestStreak, S.streak);
         w.events.push({ type: 'kill', what, x: e.x, z: e.z, streak: S.streak });
@@ -607,12 +789,18 @@ const Sim = (() => {
         const near = w.units.filter((u) => u !== e && u.hp > 0 && !u.air && dist2(u, e) < 13 ** 2);
         later.push(() => { for (const u of near) damage(u, 99999, mine && u.team === 1); });
       }
-      if (e.kind) w.events.push({ type: 'collapse', x: e.x, z: e.z, team: e.team, what: e.kind });
+      if (e.kind) w.events.push({ type: 'collapse', x: e.x, z: e.z, team: e.team, what: e.kind, forward: !!e.forward });
       else {
         if (e.type === 'medic') {
           const other = w.teams[1 - e.team];
           other.metal = Math.min(600, other.metal + MEDIC_BOUNTY);
-          w.events.push({ type: 'bounty', team: 1 - e.team, x: e.x, z: e.z, amount: MEDIC_BOUNTY });
+          w.events.push({ type: 'bounty', team: 1 - e.team, x: e.x, z: e.z, amount: MEDIC_BOUNTY, what: 'medic' });
+        }
+        if (e.type === 'juggernaut') { // a bounty for the boss, and the next one comes later
+          const other = w.teams[1 - e.team];
+          other.metal = Math.min(600, other.metal + BOSS_BOUNTY);
+          w.events.push({ type: 'bounty', team: 1 - e.team, x: e.x, z: e.z, amount: BOSS_BOUNTY, what: 'juggernaut' });
+          if (M.boss) w.nextBoss = w.time + M.boss.every;
         }
         addWreck(e.x, e.z, TYPES[e.type].cost * ECONOMY.wreckShare, e.type, e.team, e.heading);
         w.events.push({ type: 'boom', x: e.x, z: e.z, what: e.type });
@@ -631,26 +819,39 @@ const Sim = (() => {
       shot.life = 0;
     }
 
+    // The shield dome: while its generator stands, enemy fire from outside stops at the dome. Units can still walk in.
+    let dome = null;
+    const domeR2 = () => BUILDINGS.shield.dome ** 2;
+    const inDome = (x, z) => !!dome && (x - dome.x) ** 2 + (z - dome.z) ** 2 < domeR2();
+    const blocked = (team, fromX, fromZ, x, z) => !!dome && team !== dome.team && inDome(x, z) && !inDome(fromX, fromZ);
+    w.dome = () => dome;
+    w.blocked = (team, from, to) => blocked(team, from.x, from.z, to.x, to.z);
+    function absorb(p) {
+      w.events.push({ type: 'shieldHit', x: p.x, z: p.z, big: p.splash || 0, mine: p.mine });
+      p.life = 0;
+    }
     function updateShots(dt) {
       for (const p of w.shots) {
         if (p.lob) {
           p.age += dt;
           const f = Math.min(1, p.age / p.dur);
           p.x = p.sx + (p.tx - p.sx) * f; p.z = p.sz + (p.tz - p.sz) * f;
-          if (f >= 1) explode(p);
+          if (f >= 1) { if (blocked(p.team, p.sx, p.sz, p.tx, p.tz)) absorb(p); else explode(p); }
           continue;
         }
         const steps = Math.ceil((Math.hypot(p.vx, p.vz) * dt) / 0.8) || 1;
         for (let i = 0; i < steps && p.life > 0; i++) {
           p.x += (p.vx * dt) / steps; p.z += (p.vz * dt) / steps;
+          if (blocked(p.team, p.ox, p.oz, p.x, p.z)) { absorb(p); break; }
           let hit = null;
-          for (const u of w.units) if (canHit(p, u) && u.hp > 0 && dist2(p, u) < (u.r + 0.3) ** 2 && !(p.pierced && p.pierced.has(u.id))) { hit = u; break; }
+          const pad = p.mine ? PLAYER_PAD[p.kind] || 0.8 : 0.3; // your shots are a little forgiving, the commander's most
+          for (const u of w.units) if (canHit(p, u) && u.hp > 0 && dist2(p, u) < (u.r + pad) ** 2 && !(p.pierced && p.pierced.has(u.id))) { hit = u; break; }
           if (!hit) for (const b of w.buildings) if (canHit(p, b) && b.hp > 0 && dist2(p, b) < b.r * b.r) { hit = b; break; }
           if (hit && p.pierce && !hit.kind) { // a laser goes straight through units and only stops at buildings
             damage(hit, p.dmg, p.mine);
             (p.pierced = p.pierced || new Set()).add(hit.id);
             w.events.push({ type: 'hit', x: p.x, z: p.z, team: p.team, big: 0, kind: 'laser', mine: p.mine });
-          } else if (hit) { damage(hit, p.dmg, p.mine); explode(p, hit); }
+          } else if (hit) { damage(hit, hit.air && p.airDmg ? p.airDmg : p.dmg, p.mine); explode(p, hit); }
           else if (!p.over && COVER.some((o) => dist2(p, o) < o.r * o.r)) explode(p);
         }
         p.life -= dt;
@@ -734,16 +935,21 @@ const Sim = (() => {
         p.dashTime -= dt;
         p.vx = p.dashX * t.speed * PLAYER.dodgeBoost; p.vz = p.dashZ * t.speed * PLAYER.dodgeBoost;
       }
-      u.x = clamp(u.x + p.vx * dt, -BOUNDS.x, BOUNDS.x);
-      u.z = clamp(u.z + p.vz * dt, -BOUNDS.z, BOUNDS.z);
-      u.vx = p.vx; u.vz = p.vz;
+      const k = slow(u);
+      u.x = clamp(u.x + p.vx * k * dt, -BOUNDS.x, BOUNDS.x);
+      u.z = clamp(u.z + p.vz * k * dt, -BOUNDS.z, BOUNDS.z);
+      u.vx = p.vx * k; u.vz = p.vz * k;
 
+      // Your shots leave off-centre barrels (the commander's gun is 3.4 m to the side), so aim each one from its barrel
+      // at the point you are aiming at, instead of flying parallel to your aim and passing beside the target.
+      const aimAt = (reach) => { const d = clamp(input.aimDist || reach * 0.7, 8, reach * SHOT_REACH);
+        return { x: u.x + Math.sin(u.heading) * d, z: u.z + Math.cos(u.heading) * d }; };
       if (u.type === 'commander') { // the D-Gun: the commander's piercing laser, on its own recharge
         w.stats.commanderTime += dt;
         u.cool2 = (u.cool2 || 0) - dt;
         if (input.dgun && u.cool2 <= 0) {
           const L = t.laser;
-          shoot(0, u, u.heading, { speed: L.speed, dmg: 99999, range: L.range, kind: 'laser', pierce: true, mine: true });
+          shoot(0, u, u.heading, { speed: L.speed, dmg: 99999, range: L.range, kind: 'laser', pierce: true, mine: true, at: aimAt(L.range) });
           u.cool2 = L.cool;
         }
       }
@@ -754,7 +960,8 @@ const Sim = (() => {
           lob(0, u, { x: u.x + sin * d, z: u.z + cos * d }, t);
           w.shots[w.shots.length - 1].mine = true;
         } else {
-          shoot(0, u, u.heading, { speed: t.shot, dmg: t.dmg, range: t.range, kind: u.type, splash: t.splash, mine: true });
+          if (t.fan) for (let i = 0; i < t.fan; i++) shoot(0, u, u.heading + (i - (t.fan - 1) / 2) * 0.13, { speed: t.shot, dmg: t.dmg, range: t.range, kind: u.type, splash: t.splash, mine: true });
+          else shoot(0, u, u.heading, { speed: t.shot, dmg: t.dmg, range: t.range, kind: u.type, splash: t.splash, mine: true, airDmg: t.airDmg, at: aimAt(t.range) });
         }
         u.cool = t.cool;
       }
@@ -790,8 +997,8 @@ const Sim = (() => {
       for (const team of [0, 1]) {
         const T = w.teams[team];
         if (!siloOf(team)) { T.nuke = 0; T.nukeReady = false; continue; }
-        if (!T.nukeReady && w.time > NUKE.start) {
-          T.nuke = Math.min(1, T.nuke + dt / NUKE.charge);
+        if (!T.nukeReady) {
+          if (w.time > NUKE.start) T.nuke = Math.min(1, T.nuke + dt / NUKE.charge);
           if (T.nuke >= 1) { T.nukeReady = true; T.readyAt = w.time; w.events.push({ type: 'nukeReady', team }); }
         }
         // Red fires after a short pause; blue fires on its own if the player has not used it in time.
@@ -819,13 +1026,80 @@ const Sim = (() => {
         for (const b of w.buildings) {
           if (b.hp <= 0) continue;
           const d = Math.max(0, Math.sqrt(dist2(b, n)) - b.r);
-          if (d < NUKE.radius) damage(b, NUKE.buildingDmg * (1 - d / NUKE.radius), n.mine && b.team === 1);
+          if (d >= NUKE.radius) continue;
+          if (blocked(n.team, n.sx, n.sz, b.x, b.z)) continue; // the dome shrugs off the blast
+          damage(b, NUKE.buildingDmg * (1 - d / NUKE.radius), n.mine && b.team === 1);
         }
         w.events.push({ type: 'nuke', x: n.tx, z: n.tz, team: n.team });
+        if (blocked(n.team, n.sx, n.sz, n.tx, n.tz)) w.events.push({ type: 'shieldHit', x: n.tx, z: n.tz, big: 20 });
         n.done = true;
       }
       w.nukes = w.nukes.filter((n) => !n.done);
     }
+
+    // ---------- Fortress Kessel ----------
+    // The long-range cannon lobs a heavy shell at the blue army every few seconds, with a warning ring where it will land.
+    function updateCannons(dt) {
+      const C = BUILDINGS.cannon;
+      for (const b of w.buildings) {
+        if (b.kind !== 'cannon' || b.hp <= 0) continue;
+        b.cool -= dt;
+        if (b.cool > 0) continue;
+        b.cool = C.every;
+        const foes = w.units.filter((u) => u.team !== b.team && u.hp > 0 && !u.air && !TYPES[u.type].worker && Math.abs(u.z) < 175);
+        if (!foes.length) continue;
+        // Half the time it hunts whoever the player is driving; otherwise the thickest group.
+        let at = player.alive && player.unit.team !== b.team && rnd() < 0.5 && Math.abs(player.z) < 175 ? player.unit : null;
+        if (!at) {
+          let most = -1;
+          for (const u of foes) { let n = 0; for (const o of foes) if (dist2(o, u) < 100) n++; if (n > most) { most = n; at = u; } }
+        }
+        const x = at.x + (rnd() - 0.5) * 4, z = at.z + (rnd() - 0.5) * 4;
+        w.strikes.push({ team: b.team, x, z, sx: b.x, sz: b.z, age: 0, dur: C.flight });
+        b.heading = Math.atan2(x - b.x, z - b.z);
+        w.events.push({ type: 'cannonFire', id: b.id, x: b.x, z: b.z, tx: x, tz: z, team: b.team });
+      }
+      const D = BUILDINGS.cannon;
+      for (const k of w.strikes) {
+        k.age += dt;
+        if (k.age < k.dur) continue;
+        for (const u of w.units) {
+          if (u.hp <= 0 || u.air || u.team === k.team) continue;
+          const d = Math.sqrt(dist2(u, k));
+          if (d < D.radius) damage(u, D.dmg * (1 - 0.6 * d / D.radius), false);
+        }
+        for (const b of w.buildings) {
+          if (b.hp <= 0 || b.team === k.team) continue;
+          const d = Math.max(0, Math.sqrt(dist2(b, k)) - b.r);
+          if (d < D.radius) damage(b, D.buildingDmg * (1 - d / D.radius), false);
+        }
+        w.events.push({ type: 'strike', x: k.x, z: k.z, team: k.team });
+        k.done = true;
+      }
+      w.strikes = w.strikes.filter((k) => !k.done);
+    }
+    // Every few minutes a red factory sends out a Juggernaut, one at a time.
+    function updateBoss() {
+      if (!M.boss || w.time < w.nextBoss || w.units.some((u) => u.type === 'juggernaut')) return;
+      const f = w.buildings.filter((b) => b.team === 1 && b.kind === 'factory' && b.hp > 0).sort((a, b) => b.z - a.z)[0];
+      if (!f) return;
+      const u = addUnit(1, 'juggernaut', f.x, f.z + f.r + 6);
+      u.lane = clamp(f.x * 0.5, -laneMax, laneMax);
+      w.nextBoss = Infinity; // the next one is timed from this one's death
+      w.events.push({ type: 'boss', x: u.x, z: u.z, team: 1 });
+    }
+    // Snowstorms roll in and out: about half a minute of storm in every hundred seconds.
+    function updateWeather(dt) {
+      if (!M.storm) return;
+      const phase = w.time % 100, want = phase > 60 && phase < 92 ? 1 : 0;
+      const was = w.storm >= 0.5;
+      w.storm += (want - w.storm) * Math.min(1, dt / 3);
+      if (!was && w.storm >= 0.5) w.events.push({ type: 'storm', on: true });
+      if (was && w.storm < 0.5) w.events.push({ type: 'storm', on: false });
+    }
+
+    // Stars for the mission: win, win within par time, and the mission's own challenge.
+    w.medals = () => [w.over === 'win', w.over === 'win' && w.time <= M.par, !!M.challenge.met(w)];
 
     const beaten = (team) => count(team, 'factory') === 0 && w.homeMex(team) === 0;
 
@@ -833,6 +1107,7 @@ const Sim = (() => {
     w.step = (dt, input) => {
       if (w.over) return;
       w.time += dt;
+      dome = w.buildings.find((b) => b.kind === 'shield' && b.hp > 0) || null;
       if (!w.overtime && w.time > OVERTIME) { w.overtime = true; w.events.push({ type: 'overtime' }); }
       updateEconomy(dt);
       updateFactories(dt);
@@ -843,6 +1118,9 @@ const Sim = (() => {
       updateTurrets(dt);
       updateShots(dt);
       updateNukes(dt);
+      updateCannons(dt);
+      updateBoss();
+      updateWeather(dt);
       while (later.length) later.shift()();
       mirror();
       w.units = w.units.filter((u) => u.hp > 0);
@@ -857,6 +1135,7 @@ const Sim = (() => {
     w.score = () => score(w);
     return w;
   }
-  return { create, NUKE, SCORE, BOUNDS, OBSTACLES, MUZZLE, MEDIC_BOUNTY, SPOTS, PLAYER, TYPES, BUILDINGS, ECONOMY, DIFFICULTY };
+  return { create, NUKE, SCORE, BOUNDS, OBSTACLES, MUZZLE, MEDIC_BOUNTY, BOSS_BOUNTY, SPOTS, PLAYER, TYPES, BUILDINGS, ECONOMY, DIFFICULTY,
+    MISSIONS, MISSION_ORDER, riverZ, inLava };
 })();
 if (typeof module !== 'undefined') module.exports = Sim;
