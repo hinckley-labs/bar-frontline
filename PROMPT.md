@@ -14,6 +14,7 @@ It's an unofficial tribute inspired by the RTS *Beyond All Reason*, but every ro
 - When you die, you take over a nearby friendly unit and keep fighting, like Star Wars Battlefront.
 - Tab (or a SWITCH button) jumps to another friendly unit at any time, nearest the fighting first.
 - Win by pushing Red back and destroying all their factories. Lose if Blue's factories fall.
+- There are three missions, each with its own map, look and enemy, all open from the start (see Missions).
 
 ## Battlefield and look
 
@@ -44,6 +45,33 @@ It's an unofficial tribute inspired by the RTS *Beyond All Reason*, but every ro
 
 Every side spawns lots of grunts: about 50% more than the base rate.
 
+Mission units (see Missions):
+
+- **Strider:** a light walker that climbs straight over rocks and ridges.
+- **Flak walker:** weak against ground, deadly against aircraft, and prefers air targets.
+- **Hover tank:** skims over water, ice and lava pools that stop other ground units.
+- **Juggernaut:** a huge boss walker with a three-shot spread, about 2000 hit points, and a metal bounty when killed.
+
+## Missions
+
+Describe each mission as data (map size, obstacles, metal spots, each side's buildings, build orders, difficulty table, par time, challenge, theme), so the simulation builds any of them from the same code. The start screen shows one card per mission with its stars, a short briefing and an objective line. Each mission has its own sky, ground, scenery, music key and tempo.
+
+1. **Frontline (starter):** the original grassland battle, tuned easier: Red gets about 60% / 80% / 95% income on Easy / Medium / Hard.
+2. **Magma Rift (hard), volcanic:**
+   - A glowing lava river crosses the middle. Lava burns ground units that wade in. Two bridges and a shallow ford cross it.
+   - AI units path to a crossing first. Each side keeps to its own half of a bridge, and a unit that is jammed for a moment sidesteps, so columns never lock up.
+   - Two geothermal vents at the ford pay triple metal.
+   - Red has a forward factory just past the river and bunkers guarding the bridges. Both sides build striders and flak.
+   - Embers rise from the lava.
+3. **Fortress Kessel (brutal), frozen:**
+   - Snow, frozen lakes and periodic snowstorms that slow ground units.
+   - Blue starts with fewer extractors. Red sits behind two rings of breakable walls with gates; its own units pass through, yours must break in.
+   - Red has six factories, bunkers, and a **shield dome** that blocks fire from outside it (walk inside to shoot what it protects).
+   - A **long-range cannon** shells your army every so often, with a warning ring on the ground first.
+   - A **Juggernaut** arrives every few minutes. Blue builds hover tanks.
+
+**Stars:** three per mission, saved on the device: win, win within par time (8 / 10 / 12 minutes), and a challenge (a 5-kill streak; destroy the forward factory yourself; destroy a Juggernaut yourself). Show them on the mission cards and on the end screen, marking new ones.
+
 ## Economy (BAR-style, but simple)
 
 - **Metal spots:** placed around the map. Each holds one metal extractor (mex). Mexes give metal income.
@@ -63,6 +91,7 @@ Every side spawns lots of grunts: about 50% more than the base rate.
 ## Nukes
 
 - Each base has a nuke silo, which charges over a couple of minutes.
+- Every kill the player makes adds 1% to Blue's nuke charge. Red's nuke keeps its normal timing.
 - When charged, the player can launch it (F key or a NUKE button), aiming where they choose.
 - Blue auto-launches if the player waits too long. Red launches a few seconds after its silo is ready.
 - Warning: a red target ring on the ground, a siren and a "NUKE INCOMING" banner. Then a slim missile flies in.
@@ -76,6 +105,8 @@ Every side spawns lots of grunts: about 50% more than the base rate.
   - Make them fast and chaotic.
   - Shots travel about 1.8× the unit's targeting range before fading. Artillery is the exception.
 - **Leading:** about half of all AI shooters lead their target, so you have to dodge. The other half fire straight at you.
+- **Player aim:** many guns sit off to the side of the body (the commander's is on its shoulder). The player's shots must fly from the barrel to the exact point being aimed at, not parallel to the aim line, or they pass beside small targets. The player's shots also count as hitting a little wider than the target's body, the commander's most.
+- **Crowds:** friendly units step out of the way of the unit the player drives, so a marching column never shoves the player along. Enemies still block.
 - **Muzzle flash and recoil** on every shot. Tanks get bigger shots and bigger explosions than bots.
 - **Explosions** differ per unit type, with:
   - debris;
@@ -99,7 +130,8 @@ Every side spawns lots of grunts: about 50% more than the base rate.
 - F for the nuke, and G or right-click for the D-Gun.
 - V (or 1 and 3) to toggle between first and third person.
 - M for music, N for sound effects, Esc or P to pause.
-- Key handling must never get stuck after the page loses and regains focus, and must not capture keys while you type in a text field.
+- A MENU button beside the minimap also pauses. The pause menu has **Quit to main menu**, which takes a second click (or Q) so a battle is never thrown away by accident.
+- Key handling must never get stuck after the page loses and regains focus, or after a Cmd shortcut on a Mac (which swallows key releases), and must not capture keys while you type in a text field.
 
 **First person**
 - The camera sits at the unit's head, and the crosshair is exactly centered.
@@ -119,7 +151,7 @@ Every side spawns lots of grunts: about 50% more than the base rate.
 ## Sound (Web Audio only, all synthesized)
 
 - **Signal chain:**
-  - a master compressor;
+  - effects through their own compressor, music beside it, both into a final peak limiter, so a wall of explosions never squashes the music;
   - separate music and effects buses;
   - convolution reverb;
   - light distortion;
@@ -136,10 +168,12 @@ Every side spawns lots of grunts: about 50% more than the base rate.
 - **Music:**
   - intense battle music at about 150 BPM in A minor;
   - layers that build with how intense the fighting is;
-  - scheduled at least 0.6 s ahead;
+  - scheduled about 1 s ahead, topped up every frame as well as by a timer;
+  - explosions dip the music only slightly and only when close to the listener, easing back smoothly;
   - after a slow frame, skip any missed beats rather than playing them all at once.
 - **Robustness. Sound must never drop out:**
-  - a voice cap and a rate budget for effects;
+  - a voice cap and a rate budget for effects, with a separate small cap for explosions; near the cap, only nearby sounds play;
+  - if the music ever stops mid-battle, restart it;
   - resume the audio context on any tap, click or key press, and when the device suspends it;
   - a periodic health check that rebuilds the mix if it ever goes silent or produces NaN values;
   - an audio status line in the pause menu, for debugging.
@@ -148,14 +182,15 @@ Every side spawns lots of grunts: about 50% more than the base rate.
 
 - **Start screen:**
   - the title over a live battle running behind it, with the camera orbiting slowly;
-  - difficulty choice;
+  - the mission cards, then the difficulty choice;
   - toggles for music, sound effects, friendly fire and graphics;
   - a big DEPLOY button;
   - "How to fight" and "Know the field" panels;
   - the leaderboard.
 - **Pause screen:** resume, sound and view toggles, leave battle, and the audio status line.
 - **End screen:**
-  - win or loss, plus Play Again and Change Difficulty near the top;
+  - win or loss and the mission name, plus Play Again and Change Mission near the top;
+  - the three stars, with new ones marked;
   - a score that counts up, with a breakdown:
     - kills;
     - buildings destroyed;
@@ -170,8 +205,8 @@ Every side spawns lots of grunts: about 50% more than the base rate.
 ## Leaderboard
 
 - When the page runs as a claude.ai artifact, use the artifact shared database (`db` and `user` capabilities).
-  - Every player sees one top list, and each player keeps one entry: their best score.
-  - Store it at `scores/<userId>`, with rules so anyone can read but each person can only write their own entry.
+  - One top list per mission. Each player keeps one entry per mission: their best score.
+  - Store them at `scores/<userId>` (Frontline), `scores-rift/<userId>` and `scores-kessel/<userId>`, with rules so anyone can read but each person can only write their own entry.
 - Otherwise, fall back to a local leaderboard in localStorage.
 - Show callsigns with textContent only, never as HTML.
 - Filter chips: All, Easy, Medium, Hard.
@@ -194,7 +229,9 @@ Every side spawns lots of grunts: about 50% more than the base rate.
   - medic healing, bounty and the one-per-side limit;
   - nukes;
   - scoring;
-  - friendly fire.
+  - friendly fire;
+  - each mission: lava burns but bridges don't, units cross at crossings, vents pay triple, the shield blocks outside fire only, hover units cross ice, walls block only the other side, the cannon fires, the Juggernaut spawns, and stars;
+  - kills charging the nuke, bridge traffic not jamming, the commander hitting small bots, and crowds not carrying the player.
 - Run headless AI-vs-AI balance simulations to tune difficulty.
 - Make sure it runs at a smooth frame rate on a laptop and on a mid-range phone.
 - Then publish it as a shareable page.
